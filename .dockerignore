@@ -1,0 +1,11 @@
+**
+!server/
+!server/package.json
+!server/package-lock.json
+!server/main.mjs
+!server/game.mjs
+!server/database.mjs
+!server/config/
+!server/config/Flowers.json
+!server/config/Tulips.json
+**/.env*

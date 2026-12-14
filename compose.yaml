@@ -1,0 +1,21 @@
+name: lechek
+services:
+  game:
+    build: .
+    init: true
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Missing DATABASE_URL}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      DB_CA: ${DB_CA:-}
+    ports:
+      - "${BIND:-127.0.0.1}:${PORT:-8096}:8080"
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/api/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 10s
+      timeout: 8s
+      retries: 4
+      start_period: 10s

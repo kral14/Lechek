@@ -1,0 +1,151 @@
+import {createServer} from 'node:http'
+import {pathToFileURL} from 'node:url'
+import {pool,transaction,setup,addAchievements} from './database.mjs'
+import {createHash,randomBytes,scrypt,timingSafeEqual} from 'node:crypto'
+import {promisify} from 'node:util'
+import {initial,advance,upgradeLab,normalizeProfile,changeCast,buyFlower} from './game.mjs'
+
+const secure=process.env.COOKIE_SECURE!=='false'
+const rememberSeconds=180*24*60*60
+const hash=t=>createHash('sha256').update(t).digest('hex')
+const derive=(key,salt)=>promisify(scrypt)(key,salt,64,{N:131072,r:8,p:1,maxmem:160*1024*1024})
+const fail=status=>{throw Object.assign(Error(),{status})}
+function json(res,result,status=200){
+  res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'})
+  res.end(JSON.stringify(result))
+}
+function cookie(res,token){
+  res.setHeader('Set-Cookie','garden='+token+'; Max-Age='+(token?rememberSeconds:0)
+    +'; Path=/api; HttpOnly; SameSite=Strict'+(secure?'; Secure':''))
+}
+const attempts=new Map()
+let running=0
+setInterval(()=>{for(const [key,v] of attempts)if(v.until<Date.now())attempts.delete(key)},60000).unref()
+function limit(key,max){
+  let entry=attempts.get(key)
+  if(!entry||entry.until<=Date.now())attempts.set(key,entry={count:0,until:Date.now()+60000})
+  if(++entry.count>max)fail(429)
+}
+async function auth(req,res,body,register){
+  const name=String(body.name||'').trim().toLowerCase()
+  const key=body.password
+  if(!/^[a-z0-9_]{3,24}$/.test(name)||typeof key!=='string'||key.length<8||key.length>128)fail(400)
+  limit('ip:'+req.socket.remoteAddress,45);limit('user:'+name,10)
+  if(running>=3)fail(429)
+  ++running
+  try{
+    // Never hold a database connection or a session lock during password hashing.
+    const existing=register?null:(await pool.query('SELECT id,salt,digest FROM lechek.players WHERE name=$1',[name])).rows[0]
+    const salt=existing?.salt||randomBytes(16).toString('hex')
+    const digest=await derive(key,salt)
+    if(!register&&(!existing||!timingSafeEqual(digest,Buffer.from(existing.digest,'hex'))))fail(401)
+    const token=randomBytes(32).toString('hex')
+    const profile=await transaction(async db=>{
+      let player=existing?.id
+      if(register){
+        const q=await db.query('INSERT INTO lechek.players(name,salt,digest,profile) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING id',
+          [name,salt,digest.toString('hex'),initial()])
+        if(!q.rowCount)fail(409)
+        player=q.rows[0].id
+      }
+      // The unique player key serializes logins with other logins and in-flight saves.
+      await db.query(`INSERT INTO lechek.sessions(hash,player,expires)
+        VALUES ($1,$2,now()+$3*interval '1 second')
+        ON CONFLICT(player) DO UPDATE SET hash=excluded.hash,expires=excluded.expires`,
+        [hash(token),player,rememberSeconds])
+      const current=await db.query('SELECT profile FROM lechek.players WHERE id=$1',[player])
+      return normalizeProfile(current.rows[0].profile)
+    })
+    const native=req.headers['x-lechek']==='native'
+    if(!native)cookie(res,token)
+    json(res,{name,profile,...(native?{token}:{})})
+  }finally{--running}
+}
+async function api(req,res,path){
+  if(path==='/api/health'&&req.method==='GET'){
+    await pool.query('SELECT 1 FROM lechek.players LIMIT 0')
+    return json(res,{ok:true})
+  }
+  if(!['web','native'].includes(req.headers['x-lechek']))fail(403)
+  let body={}
+  if(req.method==='POST'){
+    if(!/^application\/json\b/i.test(req.headers['content-type']||''))fail(415)
+    const chunks=[]
+    let size=0
+    for await(const part of req){size+=part.length;if(size>49152)fail(413);chunks.push(part)}
+    try{body=JSON.parse(Buffer.concat(chunks).toString())}catch{fail(400)}
+    if(!body||typeof body!=='object')fail(400)
+    if(path==='/api/register'||path==='/api/login')return auth(req,res,body,path==='/api/register')
+    if(!['/api/save','/api/flower','/api/cast','/api/lab','/api/logout'].includes(path))fail(405)
+  }else if(req.method!=='GET'||!['/api/me','/api/session','/api/achievements'].includes(path))fail(405)
+  const native=req.headers['x-lechek']==='native'
+  const token=native?req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1]:
+    req.headers.cookie?.match(/(?:^|;\s*)garden=([a-f0-9]{64})(?:;|$)/)?.[1]
+  if(!token)fail(401)
+  const id=hash(token)
+  if(path==='/api/logout'){
+    await pool.query('DELETE FROM lechek.sessions WHERE hash=$1',[id])
+    if(!native)cookie(res,'')
+    return json(res,{ok:true})
+  }
+  if(path==='/api/session'){
+    const live=await pool.query('SELECT 1 FROM lechek.sessions WHERE hash=$1 AND expires>now()',[id])
+    if(!live.rowCount)fail(401)
+    return json(res,{ok:true})
+  }
+  if(path==='/api/achievements'){
+    const result=await pool.query(`SELECT coalesce(json_agg(json_build_object('id',a.medal,'earnedAt',a.earned_at)
+      ORDER BY a.medal) FILTER (WHERE a.medal IS NOT NULL),'[]') AS achievements
+      FROM lechek.sessions s LEFT JOIN lechek.achievements a ON a.player=s.player
+      WHERE s.hash=$1 AND s.expires>now() GROUP BY s.player`,[id])
+    if(!result.rowCount)fail(401)
+    return json(res,result.rows[0])
+  }
+  const result=await transaction(async db=>{
+    // Keep the token valid under lock until the player's write commits.
+    const session=await db.query('SELECT player FROM lechek.sessions WHERE hash=$1 AND expires>now() FOR UPDATE',[id])
+    if(!session.rowCount)fail(401)
+    const player=session.rows[0].player
+    const {name,profile}=(await db.query('SELECT name,profile FROM lechek.players WHERE id=$1',[player])).rows[0]
+    if(path==='/api/me'){
+      await db.query("UPDATE lechek.sessions SET expires=now()+$2*interval '1 second' WHERE hash=$1",[id,rememberSeconds])
+      return {name,profile:normalizeProfile(profile)}
+    }
+    const previous=profile.medals||0
+    const update=path==='/api/save'?advance:path==='/api/cast'?changeCast:path==='/api/flower'?buyFlower:upgradeLab
+    let outcome
+    try{outcome=update(profile,body)}catch(e){fail(e.status||422)}
+    const saved=await db.query(`UPDATE lechek.players SET profile=$1,changed=now()
+      WHERE id=$2 AND (profile->>'rev')::int=$3`,[profile,player,body.rev])
+    if(!saved.rowCount)fail(409)
+    const added=profile.medals&~previous
+    if(added)await addAchievements(db,player,added)
+    return path==='/api/lab'?{name,...outcome}:{name,profile}
+  })
+  if(path==='/api/me'&&!native)cookie(res,token)
+  return json(res,result)
+}
+
+export async function start(page){
+  const server=createServer(async(req,res)=>{
+    res.setHeader('X-Content-Type-Options','nosniff')
+    res.setHeader('X-Frame-Options','DENY')
+    res.setHeader('Referrer-Policy','same-origin')
+    try{
+      const path=req.url.split('?')[0]
+      if(path.startsWith('/api/'))await api(req,res,path)
+      else if(page)await page(req,res,path)
+      else fail(404)
+    }catch(e){
+      if(!e.status)console.error('Service error',e.code||e.name)
+      if(!res.headersSent)json(res,{error:e.status||503},e.status||503)
+      else res.destroy()
+    }
+  })
+  try{
+    await setup()
+    server.listen(8080,'0.0.0.0',()=>console.log('Lechek API listening on 8080'))
+  }catch(e){console.error('Database setup failed',e.code||e.name);process.exit(1)}
+  process.on('SIGTERM',()=>server.close(()=>pool.end()))
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)await start()

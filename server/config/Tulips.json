@@ -1,0 +1,9 @@
+{
+  "upgrades": [20, 30, 40],
+  "freezeCooldownMs": 1500,
+  "effects": [
+    {"id":"tulip.cast.001","name":"Günəş qığılcımı","price":0, "power":5,  "step":5},
+    {"id":"tulip.cast.002","name":"Ləçək rəqsi",    "price":10,"power":30, "step":10},
+    {"id":"tulip.cast.003","name":"Şəfəq kəpənəyi", "price":10,"power":300,"step":50}
+  ]
+}

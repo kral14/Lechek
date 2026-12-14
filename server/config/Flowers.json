@@ -1,0 +1,15 @@
+{
+  "rarities": ["Başlanğıc", "Nadir", "Epik", "Əfsanəvi"],
+  "prices": [0, 5, 10, 15],
+  "level2": [2, 3, 5, 8],
+  "level3": [4, 6, 10, 16],
+  "slowPercent": [25, 37, 49],
+  "tulipDelayMs": [580, 540, 500],
+  "pumpkinSplash": [45, 57, 69],
+  "irisChain": [48, 60, 72],
+  "cactusSecondary": [60, 80, 100],
+  "lilyAirBonus": [40, 60, 80],
+  "sunflowerArmor": [140, 180, 220],
+  "roseSplash": [31, 43, 55],
+  "tiers": [0, 0, 0, 1, 1, 1, 2, 2, 3, 2, 3]
+}

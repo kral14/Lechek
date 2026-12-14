@@ -1,0 +1,240 @@
+import {randomInt} from 'node:crypto'
+import {readFileSync} from 'node:fs'
+const tulips=JSON.parse(readFileSync(new URL('./config/Tulips.json',import.meta.url),'utf8'))
+const flowers=JSON.parse(readFileSync(new URL('./config/Flowers.json',import.meta.url),'utf8'))
+const owns=(p,t)=>Number.isInteger(t)&&t>=0&&t<flowers.tiers.length&&(p.flowerOwned&(1<<t))!==0
+function normalizeDeck(p){
+  const deck=[]
+  function append(t){
+    if(deck.length<5&&owns(p,t)&&!deck.includes(t))deck.push(t)
+  }
+  if(Array.isArray(p.deck))p.deck.forEach(append)
+  flowers.tiers.forEach((_,i)=>append(i))
+  p.deck=deck
+}
+// A single, revisioned profile per player. Counters are derived from run deltas.
+export const initial=()=>({rev:0,active:0,kills:0,flowers:0,wins:0,medals:0,diamonds:0,flowerOwned:7,deck:[0,1,2],
+  flowerLevels:flowers.tiers.map(t=>t===0?1:0),tulipOwned:1,tulipActive:0,tulipLevels:[0,0,0],
+  best:[0,0,0,0,0,0],slots:[{},{},{},{},{},{}],bugKills:[0,0,0,0,0],flowerPlanted:Array(11).fill(0),lab:Array(33).fill(0)})
+function resizeInt(arr,len){
+  const out=Array(len).fill(0)
+  if(Array.isArray(arr))for(let i=0;i<Math.min(arr.length,len);i++)out[i]=Math.max(0,arr[i]|0)
+  return out
+}
+export function normalizeProfile(p){
+  if(!Number.isInteger(p.diamonds)||p.diamonds<0)p.diamonds=0
+  p.best=resizeInt(p.best,6)
+  if(!Array.isArray(p.slots))p.slots=[{},{},{},{},{},{}]
+  while(p.slots.length<6)p.slots.push({})
+  p.flowerOwned=((p.flowerOwned|0)&((1<<flowers.tiers.length)-1))|7
+  p.flowerLevels=resizeInt(p.flowerLevels,flowers.tiers.length).map((v,i)=>owns(p,i)?Math.min(3,Math.max(1,v)):0)
+  normalizeDeck(p)
+  p.bugKills=resizeInt(p.bugKills,5)
+  p.flowerPlanted=resizeInt(p.flowerPlanted,11)
+  p.lab=resizeInt(p.lab,33)
+  p.tulipOwned=((p.tulipOwned|0)&7)|1
+  if(!Number.isInteger(p.tulipActive)||p.tulipActive<0||p.tulipActive>=3||!(p.tulipOwned&(1<<p.tulipActive)))p.tulipActive=0
+  p.tulipLevels=resizeInt(p.tulipLevels,3).map((level,i)=>
+    (p.tulipOwned&(1<<i))?Math.min(level,tulips.upgrades.length):0)
+  return p
+}
+const blocked=[
+  [18,26,36,38,64,70,96,98,108,116],
+  [4,19,34,40,41,62,66,68,72,93,94,100,115,130],
+  [7,17,22,27,34,40,49,55,66,67,68,79,85,94,100,107,117,122,132],
+  [3,18,33,48,63,67,82,97,112,127,11,26,41,56,71],
+  [37,51,52,53,65,67,69,81,82,83,97,18,108,26,116],
+  [123,108,93,78,79,7,22,52,67,82,112,127,11,26,41,56,55]
+]
+function check(condition){if(!condition)throw Object.assign(Error(),{status:422})}
+function integer(n,max,min=0){check(Number.isInteger(n)&&n>=min&&n<=max)}
+function real(n,max,min=0){check(Number.isFinite(n)&&n>=min&&n<=max)}
+function validate(s){
+  check(s && s.version===1)
+  integer(s.map,5)
+  integer(s.money,100000);integer(s.lives,15);integer(s.wave,25);integer(s.kills,1200)
+  integer(s.energy,20);integer(s.serial,1200);integer(s.unspawned,60)
+  integer(s.planted,1000);integer(s.blooms,100)
+  check(typeof s.playing==='boolean' && s.kills<=s.serial && (!s.playing||s.wave>0))
+  if(s.halted!==undefined)check(typeof s.halted==='boolean')
+  if(s.breakFrames!==undefined)integer(s.breakFrames,!s.playing&&s.wave>0&&s.wave<25&&s.lives>0?120:0)
+  real(s.bloom,6);real(s.time,1e9);real(s.timer,2,-1)
+  check(Array.isArray(s.plants)&&s.plants.length<=133&&Array.isArray(s.bugs)&&s.bugs.length<=60)
+  const start=[60,30,90,15,60,105][s.map],end=[74,104,44,119,74,29][s.map]
+  const taken=new Set(blocked[s.map])
+  for(const p of s.plants){
+    integer(p.cell,134);integer(p.type,10);integer(p.level,3,1)
+    real(p.cooldown,3,-1e9);real(p.shot,1)
+    const cost=[35,55,75,95,65,85,105,70,110,80,90][p.type]
+    check(p.spent===cost+(p.level>1?Math.floor(cost*.85):0)+(p.level>2?Math.floor(cost*1.35):0))
+    check(p.cell!==start&&p.cell!==end&&!taken.has(p.cell))
+    taken.add(p.cell)
+  }
+  const reachable=new Set([end])
+  for(const c of reachable){
+    for(const n of [c-1,c+1,c+15,c-15]){
+      if(n>=0&&n<135&&Math.abs(n%15-c%15)<2&&!taken.has(n))reachable.add(n)
+    }
+  }
+  check(reachable.has(start))
+  check(s.playing||(!s.bugs.length&&!s.unspawned))
+  for(const b of s.bugs){
+    integer(b.id,1200,1);integer(b.type,4);integer(b.cell,134);integer(b.next,134)
+    if(b.type!==3)check(reachable.has(b.cell)&&reachable.has(b.next))
+    real(b.hp,100000);real(b.max,100000,1);real(b.slow,3);real(b.flash,1)
+    if(b.slow1!==undefined||b.slow2!==undefined||b.slow3!==undefined){
+      for(const left of [b.slow1,b.slow2,b.slow3])real(left,3)
+      check(b.slow===Math.max(b.slow1,b.slow2,b.slow3))
+    }
+    if(b.vine!==undefined)real(b.vine,Math.min(b.slow,1.45))
+    if(b.armor!==undefined)real(b.armor,100000)
+    if(b.armorMax!==undefined)real(b.armorMax,100000)
+    if(b.armorTier!==undefined)integer(b.armorTier,3)
+    if(b.frozen!==undefined)real(b.frozen,1)
+    if(b.freezeLock!==undefined)real(b.freezeLock,tulips.freezeCooldownMs/1000)
+    real(b.pos.x,14);real(b.pos.y,8);real(b.dir.x,1.01,-1.01);real(b.dir.y,1.01,-1.01)
+  }
+  if(s.bugKills!==undefined){
+    check(Array.isArray(s.bugKills)&&s.bugKills.length===5)
+    for(const v of s.bugKills)integer(v,1200)
+  }
+  if(s.flowerPlanted!==undefined){
+    check(Array.isArray(s.flowerPlanted)&&s.flowerPlanted.length===11)
+    for(const v of s.flowerPlanted)integer(v,1000)
+  }
+}
+const won=s=>s.wave===25&&!s.playing&&s.lives>0
+export function advance(profile,body){
+  if(profile.rev!==body.rev)throw Object.assign(Error(),{status:409})
+  normalizeProfile(profile)
+  const s=body.slot
+  validate(s)
+  check(s.map===0||profile.best[s.map-1]>=25)
+  let old=profile.slots[s.map]
+  if(body.reset===true)old={}
+  if(old.version){
+    check(old.wave<=s.wave && old.kills<=s.kills && old.planted<=s.planted && old.lives>=s.lives)
+  }
+  if(body.deck!==undefined){
+    check(Array.isArray(body.deck)&&body.deck.length===profile.deck.length&&new Set(body.deck).size===body.deck.length)
+    for(const type of body.deck)check(owns(profile,type))
+    profile.deck=body.deck
+  }
+  // Old checkpoints may contain a tower placed before the collection was introduced.
+  for(const plant of s.plants){
+    const retained=old.plants?.find(p=>p.type===plant.type&&p.cell===plant.cell)
+    check(retained||profile.deck.includes(plant.type))
+    check(plant.level<=Math.max(retained?.level||0,profile.flowerLevels[plant.type]))
+  }
+  if(s.flowerPlanted){
+    for(let t=0;t<flowers.tiers.length;t++)
+      if(!owns(profile,t))check(s.flowerPlanted[t]===(old.flowerPlanted?.[t]||0))
+  }
+  profile.kills+=s.kills-(old.kills||0)
+  profile.flowers+=s.planted-(old.planted||0)
+  let earned=0
+  if(Array.isArray(s.bugKills)){
+    for(let b=0;b<5;b++){
+      const prev=profile.bugKills[b]
+      const ob=Array.isArray(old.bugKills)?(old.bugKills[b]||0):0
+      const nxt=prev+Math.max(0,s.bugKills[b]-ob)
+      earned+=Math.floor(nxt/1000)-Math.floor(prev/1000)
+      profile.bugKills[b]=nxt
+    }
+  }
+  if(Array.isArray(s.flowerPlanted)){
+    for(let f=0;f<11;f++){
+      const prev=profile.flowerPlanted[f]
+      const of=Array.isArray(old.flowerPlanted)?(old.flowerPlanted[f]||0):0
+      const nxt=prev+Math.max(0,s.flowerPlanted[f]-of)
+      earned+=Math.floor(nxt/100)-Math.floor(prev/100)
+      profile.flowerPlanted[f]=nxt
+    }
+  }
+  if(won(s)&&!won(old)){profile.wins++;earned+=5}
+  if(earned>0)profile.diamonds+=earned
+  profile.best[s.map]=Math.max(profile.best[s.map],s.wave-(s.playing?1:0))
+  const unlocked=[profile.flowers>=1,profile.kills>=25,s.plants.some(p=>p.level===3),s.blooms>0,
+    profile.best.some(v=>v>=5),profile.kills>=100,profile.wins>0,won(s)&&s.lives===15,
+    profile.best.every(v=>v===25),profile.kills>=500]
+  unlocked.forEach((yes,i)=>{if(yes)profile.medals|=1<<i})
+  profile.active=s.map
+  profile.slots[s.map]=s
+  profile.rev++
+  return profile
+}
+export function upgradeLab(profile,body){
+  if(profile.rev!==body.rev)throw Object.assign(Error(),{status:409})
+  normalizeProfile(profile)
+  integer(body.type,10);integer(body.stat,2)
+  check(owns(profile,body.type))
+  check(profile.diamonds>=1)
+  const idx=body.type*3+body.stat
+  const cur=profile.lab[idx]
+  const chance=Math.max(10,100-cur*10)
+  profile.diamonds-=1
+  const success=randomInt(0,100)<chance
+  if(success)profile.lab[idx]=cur+1
+  profile.rev++
+  return {profile,success,chance,level:profile.lab[idx]}
+}
+
+export function buyFlower(profile,body){
+  if(profile.rev!==body.rev)throw Object.assign(Error(),{status:409})
+  normalizeProfile(profile)
+  integer(body.type,flowers.tiers.length-1)
+  if(body.op==='level'){
+    const t=body.type
+    integer(body.level,3,2)
+    check(owns(profile,t)&&body.level===profile.flowerLevels[t]+1)
+    const price=flowers['level'+body.level][flowers.tiers[t]]
+    check(price>0&&body.price===price&&profile.diamonds>=price)
+    profile.diamonds-=price
+    profile.flowerLevels[t]=body.level
+    profile.rev++
+    return profile
+  }
+  check(body.op===undefined||body.op==='flower')
+  const price=flowers.prices[flowers.tiers[body.type]]
+  check(!owns(profile,body.type)&&price>0&&body.price===price&&profile.diamonds>=price)
+  profile.diamonds-=price
+  profile.flowerOwned|=1<<body.type
+  profile.flowerLevels[body.type]=1
+  normalizeDeck(profile)
+  profile.rev++
+  return profile
+}
+
+// Only this operation can grant a cast or modify its level. A stale client
+// cannot silently pay a different price or repeat a purchase.
+export function changeCast(profile,body){
+  if(profile.rev!==body.rev)throw Object.assign(Error(),{status:409})
+  normalizeProfile(profile)
+  const i=tulips.effects.findIndex(e=>e.id===body.effectId)
+  check(i>=0)
+  const bit=1<<i, owned=(profile.tulipOwned&bit)!==0
+  let price=0
+  switch(body.op){
+    case 'buy':
+      check(!owned)
+      price=tulips.effects[i].price
+      break
+    case 'equip':
+      check(owned)
+      break
+    case 'upgrade':
+      check(owned&&profile.tulipLevels[i]<tulips.upgrades.length)
+      price=tulips.upgrades[profile.tulipLevels[i]]
+      break
+    default: check(false)
+  }
+  check(price===body.price&&profile.diamonds>=price)
+  profile.diamonds-=price
+  if(body.op==='upgrade')profile.tulipLevels[i]++
+  else {
+    profile.tulipOwned|=bit
+    profile.tulipActive=i
+  }
+  profile.rev++
+  return profile
+}
