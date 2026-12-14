@@ -127,13 +127,19 @@ async function api(req,res,path){
 }
 
 export async function start(page){
+  const value=process.env.PORT??'8080'
+  const port=Number(value)
+  if(!/^\d{1,5}$/.test(value)||port<1||port>65535){
+    throw Error('PORT must be an integer from 1 to 65535')
+  }
   const server=createServer(async(req,res)=>{
     res.setHeader('X-Content-Type-Options','nosniff')
     res.setHeader('X-Frame-Options','DENY')
     res.setHeader('Referrer-Policy','same-origin')
     try{
       const path=req.url.split('?')[0]
-      if(path.startsWith('/api/'))await api(req,res,path)
+      if(!page&&path==='/'&&req.method==='GET')await api(req,res,'/api/health')
+      else if(path.startsWith('/api/'))await api(req,res,path)
       else if(page)await page(req,res,path)
       else fail(404)
     }catch(e){
@@ -144,8 +150,8 @@ export async function start(page){
   })
   try{
     await setup()
-    server.listen(8080,'0.0.0.0',()=>console.log('Lechek API listening on 8080'))
   }catch(e){console.error('Database setup failed',e.code||e.name);process.exit(1)}
+  server.listen(port,'0.0.0.0',()=>console.log('Lechek API listening on '+port))
   process.on('SIGTERM',()=>server.close(()=>pool.end()))
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)await start()

@@ -2,7 +2,18 @@
 
 Bu repoda hesablar, oyun gedişi, mağaza, laboratoriya və nailiyyətlər üçün API var. Docker yalnız API-ni işə salır. Unity layihəsi və WebGL faylları ayrıca saxlanılır.
 
-## VM-də ilk quraşdırma
+## MasterDeploy ilə quraşdırma
+
+Tətbiqin Docker adını kiçik hərflərlə `lechek` yaz. `kral14/Lechek` reposunun `main` budağını və kökdəki `Dockerfile` faylını seç. Entrypoint və Command sahələrini boş saxla. Panel mühit dəyişənlərini birbaşa konteynerə verirsə, VM-də ayrıca `.env` faylı yaratmağa ehtiyac yoxdur.
+
+1. `DATABASE_URL` üçün PostgreSQL bağlantısını paneldə məxfi dəyişən kimi saxla.
+2. Panel `PORT=8082` ötürürsə, xarici və daxili portu `8082` seç. Panel daxili portu `8080` olaraq sabitləyirsə, konteynerdə `PORT=8080` seç və xarici portu `8082` saxla. `PORT` verilməyəndə API konteynerdə `8080` dinləyir.
+3. Yenidən yığ və yayımla. Loqda `Lechek API listening on 8082` sətrindəki port panelin daxili portu ilə uyğun gəlməlidir.
+4. Sağlamlıq yoxlaması üçün `GET /api/health` istifadə et. API ayrıca işləyəndə `GET /` də eyni cavabı verir. Açıq HTTP üzərindən yalnız sağlamlıq cavabını yoxla. Hesaba giriş üçün HTTPS və ya SSH tuneli istifadə et.
+
+## Docker Compose ilə quraşdırma
+
+Bu variantda Compose `PORT` dəyişənini host portu üçün istifadə edir. Konteyner daxilində API standart `8080` portunda qalır.
 
 VM-də Git, Docker Engine və Docker Compose v2, həmçinin xarici PostgreSQL bazasına çıxış lazımdır. Baza istifadəçisinin `lechek` sxemini və cədvəlləri yaratmaq, sonradan onları yeniləmək icazəsi olmalıdır.
 
@@ -23,7 +34,7 @@ docker compose ps
 curl -fsS http://127.0.0.1:8096/api/health
 ```
 
-Cavab `{"ok":true}` olmalıdır. Kök ünvanın `404` qaytarması normaldır. Xəta baş verərsə `docker compose logs --tail 60 game` ilə qeydləri yoxla.
+Cavab `{"ok":true}` olmalıdır. Xəta baş verərsə `docker compose logs --tail 60 game` ilə qeydləri yoxla.
 
 ## Domensiz sınaq
 
