@@ -54,6 +54,31 @@ export async function setup(){
         player bigint NOT NULL REFERENCES lechek.players ON DELETE CASCADE,
         medal smallint NOT NULL CHECK(medal BETWEEN 0 AND 9), earned_at timestamptz,
         PRIMARY KEY(player,medal));`)
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS lechek.mail_requests (
+        id UUID PRIMARY KEY,
+        payload_hash BYTEA NOT NULL,
+        sent_count INTEGER NOT NULL,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS lechek.messages (
+        id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        player_id BIGINT NOT NULL REFERENCES lechek.players(id) ON DELETE CASCADE,
+        request_id UUID NOT NULL REFERENCES lechek.mail_requests(id),
+        subject VARCHAR(80) NOT NULL,
+        body VARCHAR(1200) NOT NULL,
+        diamonds INTEGER NOT NULL DEFAULT 0 CHECK (diamonds >= 0 AND diamonds <= 10000),
+        red_diamonds INTEGER NOT NULL DEFAULT 0 CHECK (red_diamonds >= 0 AND red_diamonds <= 10000),
+        green_rubies INTEGER NOT NULL DEFAULT 0 CHECK (green_rubies >= 0 AND green_rubies <= 10000),
+        read_at TIMESTAMPTZ,
+        claimed_at TIMESTAMPTZ,
+        UNIQUE (player_id,request_id),
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_messages_player_chrono ON lechek.messages(player_id, created_at DESC, id DESC);
+      CREATE INDEX IF NOT EXISTS idx_messages_unread ON lechek.messages(player_id) WHERE read_at IS NULL;`)
     const index=await db.query("SELECT to_regclass('lechek.sessions_one_player') AS existing")
     if(!index.rows[0].existing){
       // Legacy logins had no issued_at. Most recently renewed has the latest expiry.

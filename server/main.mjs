@@ -3,7 +3,9 @@ import {pathToFileURL} from 'node:url'
 import {pool,transaction,setup,addAchievements} from './database.mjs'
 import {createHash,randomBytes,scrypt,timingSafeEqual} from 'node:crypto'
 import {promisify} from 'node:util'
-import {initial,advance,upgradeLab,normalizeProfile,changeCast,buyFlower} from './game.mjs'
+import {initial,advance,upgradeLab,normalizeProfile,changeCast,buyFlower,resetUpgrades} from './game.mjs'
+
+import {adminMail,playerMail} from './mail.mjs'
 
 const secure=process.env.COOKIE_SECURE!=='false'
 const rememberSeconds=180*24*60*60
@@ -66,7 +68,11 @@ async function api(req,res,path){
     await pool.query('SELECT 1 FROM lechek.players LIMIT 0')
     return json(res,{ok:true})
   }
-  if(!['web','native'].includes(req.headers['x-lechek']))fail(403)
+  const admin=path==='/api/admin/players'||path==='/api/admin/mail'
+  if(admin){
+    limit('mail:'+req.socket.remoteAddress,120)
+    if(req.method==='GET')return json(res,await adminMail(req,path,{}))
+  }else if(!['web','native'].includes(req.headers['x-lechek']))fail(403)
   let body={}
   if(req.method==='POST'){
     if(!/^application\/json\b/i.test(req.headers['content-type']||''))fail(415)
@@ -75,8 +81,9 @@ async function api(req,res,path){
     for await(const part of req){size+=part.length;if(size>49152)fail(413);chunks.push(part)}
     try{body=JSON.parse(Buffer.concat(chunks).toString())}catch{fail(400)}
     if(!body||typeof body!=='object')fail(400)
+    if(admin)return json(res,await adminMail(req,path,body))
     if(path==='/api/register'||path==='/api/login')return auth(req,res,body,path==='/api/register')
-    if(!['/api/save','/api/flower','/api/cast','/api/lab','/api/logout'].includes(path))fail(405)
+    if(!['/api/save','/api/reset-upgrades','/api/flower','/api/cast','/api/lab','/api/logout','/api/mail/list','/api/mail/read','/api/mail/claim'].includes(path))fail(405)
   }else if(req.method!=='GET'||!['/api/me','/api/session','/api/achievements'].includes(path))fail(405)
   const native=req.headers['x-lechek']==='native'
   const token=native?req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1]:
@@ -89,9 +96,9 @@ async function api(req,res,path){
     return json(res,{ok:true})
   }
   if(path==='/api/session'){
-    const live=await pool.query('SELECT 1 FROM lechek.sessions WHERE hash=$1 AND expires>now()',[id])
+    const live=await pool.query('SELECT (SELECT count(*)::int FROM lechek.messages m WHERE m.player_id=s.player AND m.read_at IS NULL) AS unread FROM lechek.sessions s WHERE s.hash=$1 AND s.expires>now()',[id])
     if(!live.rowCount)fail(401)
-    return json(res,{ok:true})
+    return json(res,{ok:true,unread:live.rows[0].unread})
   }
   if(path==='/api/achievements'){
     const result=await pool.query(`SELECT coalesce(json_agg(json_build_object('id',a.medal,'earnedAt',a.earned_at)
@@ -107,12 +114,13 @@ async function api(req,res,path){
     if(!session.rowCount)fail(401)
     const player=session.rows[0].player
     const {name,profile}=(await db.query('SELECT name,profile FROM lechek.players WHERE id=$1',[player])).rows[0]
+    if(path.startsWith('/api/mail/'))return playerMail(db,player,path,body,profile)
     if(path==='/api/me'){
       await db.query("UPDATE lechek.sessions SET expires=now()+$2*interval '1 second' WHERE hash=$1",[id,rememberSeconds])
       return {name,profile:normalizeProfile(profile)}
     }
     const previous=profile.medals||0
-    const update=path==='/api/save'?advance:path==='/api/cast'?changeCast:path==='/api/flower'?buyFlower:upgradeLab
+    const update=path==='/api/reset-upgrades'?resetUpgrades:path==='/api/save'?advance:path==='/api/cast'?changeCast:path==='/api/flower'?buyFlower:upgradeLab
     let outcome
     try{outcome=update(profile,body)}catch(e){fail(e.status||422)}
     const saved=await db.query(`UPDATE lechek.players SET profile=$1,changed=now()
