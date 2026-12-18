@@ -98,9 +98,11 @@ function validate(s,costs,previous){
   for(const b of s.bugs){
     integer(b.id,1200,1);integer(b.type,4);integer(b.cell,134);integer(b.next,134)
     if(b.type!==3)check(reachable.has(b.cell)&&reachable.has(b.next))
-    real(b.hp,100000);real(b.max,100000,1);real(b.slow,3);real(b.flash,1)
+    // Dew can add 800 ms from its form and 9 x 100 ms from the lab to the 3 s base limit.
+    const maxSlow=4.7
+    real(b.hp,100000);real(b.max,100000,1);real(b.slow,maxSlow);real(b.flash,1)
     if(b.slow1!==undefined||b.slow2!==undefined||b.slow3!==undefined){
-      for(const left of [b.slow1,b.slow2,b.slow3])real(left,3)
+      for(const left of [b.slow1,b.slow2,b.slow3])real(left,maxSlow)
       check(b.slow===Math.max(b.slow1,b.slow2,b.slow3))
     }
     if(b.moonUntil!==undefined)real(b.moonUntil,s.time+3.01)
