@@ -4,6 +4,7 @@
 !server/package-lock.json
 !server/main.mjs
 !server/mail.mjs
+!server/balance.mjs
 !server/game.mjs
 !server/database.mjs
 !server/config/

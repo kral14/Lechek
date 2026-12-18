@@ -42,6 +42,9 @@ export async function setup(){
   await transaction(async db=>{
     await db.query("SELECT pg_advisory_xact_lock(hashtext('lechek.schema'))")
     await db.query(`CREATE SCHEMA IF NOT EXISTS lechek;
+      CREATE TABLE IF NOT EXISTS lechek.balance_versions(
+        revision integer PRIMARY KEY CHECK(revision>0), settings jsonb NOT NULL,
+        published_at timestamptz NOT NULL DEFAULT now());
       CREATE TABLE IF NOT EXISTS lechek.players(
         id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
         name varchar(24) UNIQUE NOT NULL, salt text NOT NULL, digest text NOT NULL,

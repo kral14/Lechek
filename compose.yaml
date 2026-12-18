@@ -6,6 +6,8 @@ services:
     restart: unless-stopped
     environment:
       DATABASE_URL: ${DATABASE_URL:?Missing DATABASE_URL}
+      BALANCE_ADMIN_TOKEN: ${BALANCE_ADMIN_TOKEN:-}
+      MAIL_ADMIN_TOKEN: ${MAIL_ADMIN_TOKEN:-}
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
       DB_CA: ${DB_CA:-}
     ports:

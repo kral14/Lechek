@@ -1,7 +1,4 @@
-import {randomInt} from 'node:crypto'
-import {readFileSync} from 'node:fs'
-const tulips=JSON.parse(readFileSync(new URL('./config/Tulips.json',import.meta.url),'utf8'))
-const flowers=JSON.parse(readFileSync(new URL('./config/Flowers.json',import.meta.url),'utf8'))
+import {flowers,tulips,defaults} from './balance.mjs'
 const owns=(p,t)=>Number.isInteger(t)&&t>=0&&t<flowers.tiers.length&&(p.flowerOwned&(1<<t))!==0
 function normalizeDeck(p){
   const deck=[]
@@ -14,7 +11,7 @@ function normalizeDeck(p){
 }
 // A single, revisioned profile per player. Counters are derived from run deltas.
 export const initial=()=>({rev:0,active:0,kills:0,flowers:0,wins:0,medals:0,diamonds:0,tulipStage:1,redDiamonds:0,greenRubies:0,flowerOwned:7,deck:[0,1,2],
-  flowerLevels:flowers.tiers.map(t=>t===0?1:0),tulipOwned:1,tulipActive:0,dewActive:4,tulipLevels:[0,0,0,0],
+  flowerStages:flowers.tiers.map(()=>1),flowerLevels:flowers.tiers.map(t=>t===0?1:0),tulipOwned:1,tulipActive:0,dewActive:4,tulipLevels:[0,0,0,0],
   best:[0,0,0,0,0,0],slots:[{},{},{},{},{},{}],bugKills:[0,0,0,0,0],flowerPlanted:Array(11).fill(0),lab:Array(33).fill(0)})
 function resizeInt(arr,len){
   const out=Array(len).fill(0)
@@ -29,15 +26,22 @@ export function normalizeProfile(p){
   if(!Array.isArray(p.slots))p.slots=[{},{},{},{},{},{}]
   while(p.slots.length<6)p.slots.push({})
   p.flowerOwned=((p.flowerOwned|0)&((1<<flowers.tiers.length)-1))|7
+  // Keep the original tulip field readable by existing clients. Legacy
+  // stat purchases carry forward, but never grant a paid form by themselves.
+  p.flowerStages=flowers.tiers.map((_,i)=>{
+    if(i===0)return p.tulipStage
+    const stage=p.flowerStages?.[i]
+    return owns(p,i)&&(stage===2||stage===3)?stage:1
+  })
   p.flowerLevels=resizeInt(p.flowerLevels,flowers.tiers.length).map((v,i)=>owns(p,i)?Math.min(3,Math.max(1,v)):0)
   normalizeDeck(p)
   p.bugKills=resizeInt(p.bugKills,5)
   p.flowerPlanted=resizeInt(p.flowerPlanted,11)
   p.lab=resizeInt(p.lab,33)
-  // Legacy slot 2 remains the butterfly entitlement. Slot 4 is the free Dew shot.
+  // Legacy slot 2 remains the butterfly entitlement. Slots 4 and 5 are the two free Dew shots.
   p.tulipOwned=((p.tulipOwned|0)&15)|1
   if(p.tulipActive===2)p.dewActive=2
-  if(p.dewActive!==2||!(p.tulipOwned&4))p.dewActive=4
+  if(p.dewActive!==5&&(p.dewActive!==2||!(p.tulipOwned&4)))p.dewActive=4
   if(!Number.isInteger(p.tulipActive)||p.tulipActive<0||p.tulipActive===2||p.tulipActive>=4||!(p.tulipOwned&(1<<p.tulipActive)))p.tulipActive=0
   p.tulipLevels=resizeInt(p.tulipLevels,4).map((level,i)=>
     (p.tulipOwned&(1<<i))?Math.min(level,tulips.upgrades.length):0)
@@ -54,7 +58,7 @@ const blocked=[
 function check(condition){if(!condition)throw Object.assign(Error(),{status:422})}
 function integer(n,max,min=0){check(Number.isInteger(n)&&n>=min&&n<=max)}
 function real(n,max,min=0){check(Number.isFinite(n)&&n>=min&&n<=max)}
-function validate(s){
+function validate(s,costs,previous){
   check(s && s.version===1)
   integer(s.map,5)
   integer(s.money,100000);integer(s.lives,15);integer(s.wave,25);integer(s.kills,1200)
@@ -70,10 +74,16 @@ function validate(s){
   const taken=new Set(blocked[s.map])
   for(const p of s.plants){
     integer(p.cell,134);integer(p.type,10);integer(p.level,3,1)
+    if(p.volcanoCount!==undefined)integer(p.volcanoCount,p.type===2?4:0)
+    if(p.dewCount!==undefined)integer(p.dewCount,p.type===1?4:0)
     if(p.fireCount!==undefined)integer(p.fireCount,p.type===0?3:0)
     real(p.cooldown,3,-1e9);real(p.shot,1)
-    const cost=[35,55,75,95,65,85,105,70,110,80,90][p.type]
-    check(p.spent===cost+(p.level>1?Math.floor(cost*.85):0)+(p.level>2?Math.floor(cost*1.35):0))
+    const cost=costs[p.type]
+    const total=level=>cost+(level>1?Math.floor(cost*85/100):0)+(level>2?Math.floor(cost*135/100):0)
+    const kept=previous?.plants?.find(x=>x.cell===p.cell&&x.type===p.type)
+    // Keep what was actually paid for existing towers across a price change.
+    check(p.spent===total(p.level)||(kept&&kept.level<=p.level&&
+      p.spent===kept.spent+total(p.level)-total(kept.level)))
     check(p.cell!==start&&p.cell!==end&&!taken.has(p.cell))
     taken.add(p.cell)
   }
@@ -93,7 +103,8 @@ function validate(s){
       for(const left of [b.slow1,b.slow2,b.slow3])real(left,3)
       check(b.slow===Math.max(b.slow1,b.slow2,b.slow3))
     }
-    if(b.vine!==undefined)real(b.vine,Math.min(b.slow,1.45))
+    if(b.moonUntil!==undefined)real(b.moonUntil,s.time+3.01)
+    if(b.vine!==undefined)real(b.vine,Math.min(b.slow,3))
     if(b.armor!==undefined)real(b.armor,100000)
     if(b.armorMax!==undefined)real(b.armorMax,100000)
     if(b.armorTier!==undefined)integer(b.armorTier,3)
@@ -112,11 +123,11 @@ function validate(s){
   }
 }
 const won=s=>s.wave===25&&!s.playing&&s.lives>0
-export function advance(profile,body){
+export function advance(profile,body,rules=defaults,costs=rules.cost){
   if(profile.rev!==body.rev)throw Object.assign(Error(),{status:409})
   normalizeProfile(profile)
   const s=body.slot
-  validate(s)
+  validate(s,costs,body.reset===true?null:profile.slots[s?.map])
   check(s.map===0||profile.best[s.map-1]>=25)
   let old=profile.slots[s.map]
   if(body.reset===true)old={}
@@ -147,7 +158,7 @@ export function advance(profile,body){
       const prev=profile.bugKills[b]
       const ob=Array.isArray(old.bugKills)?(old.bugKills[b]||0):0
       const nxt=prev+Math.max(0,s.bugKills[b]-ob)
-      earned+=Math.floor(nxt/1000)-Math.floor(prev/1000)
+      earned+=rules.blue[0]*(Math.floor(nxt/1000)-Math.floor(prev/1000))
       profile.bugKills[b]=nxt
     }
   }
@@ -156,12 +167,12 @@ export function advance(profile,body){
       const prev=profile.flowerPlanted[f]
       const of=Array.isArray(old.flowerPlanted)?(old.flowerPlanted[f]||0):0
       const nxt=prev+Math.max(0,s.flowerPlanted[f]-of)
-      earned+=Math.floor(nxt/100)-Math.floor(prev/100)
+      earned+=rules.blue[1]*(Math.floor(nxt/100)-Math.floor(prev/100))
       profile.flowerPlanted[f]=nxt
     }
   }
-  if(won(s)&&!won(old)){profile.wins++;earned+=5}
-  earnPetals(profile,oldKills,oldWins)
+  if(won(s)&&!won(old)){profile.wins++;earned+=rules.blue[2]}
+  earnPetals(profile,oldKills,oldWins,rules)
   if(earned>0)profile.diamonds+=earned
   profile.best[s.map]=Math.max(profile.best[s.map],s.wave-(s.playing?1:0))
   const unlocked=[profile.flowers>=1,profile.kills>=25,s.plants.some(p=>p.level===3),s.blooms>0,
@@ -173,53 +184,41 @@ export function advance(profile,body){
   profile.rev++
   return profile
 }
-function earnPetals(p,oldKills,oldWins){
-  p.redDiamonds+=Math.floor(p.kills/500)-Math.floor(oldKills/500)+p.wins-oldWins
-  p.greenRubies+=Math.floor(p.kills/2000)-Math.floor(oldKills/2000)+Math.floor(p.wins/3)-Math.floor(oldWins/3)
+function earnPetals(p,oldKills,oldWins,rules){
+  p.redDiamonds+=rules.red[0]*(Math.floor(p.kills/500)-Math.floor(oldKills/500))+rules.red[1]*(p.wins-oldWins)
+  p.greenRubies+=rules.green[0]*(Math.floor(p.kills/2000)-Math.floor(oldKills/2000))+rules.green[1]*(Math.floor(p.wins/3)-Math.floor(oldWins/3))
 }
 
-function upgradePetal(profile,body){
-  const {stat}=body
+export function upgradeLab(profile,body,rules=defaults){
+  if(profile.rev!==body.rev)throw Object.assign(Error(),{status:409})
+  normalizeProfile(profile)
+  const {type,stat}=body
+  integer(type,flowers.tiers.length-1)
+  check(owns(profile,type))
   integer(stat,3)
+  const offset=type*3
   // Legacy clients only know the first lab and cannot request evolution.
   const stage=body.stage===undefined&&stat<3?1:body.stage
-  check(stage===profile.tulipStage)
+  check(stage===profile.flowerStages[type])
   let level
   if(stat<3){
-    check(profile.diamonds>=1&&profile.lab[stat]<3*stage)
-    profile.diamonds--
-    level=++profile.lab[stat]
+    check(profile.diamonds>=rules.labPrice[0]&&profile.lab[offset+stat]<3*stage)
+    profile.diamonds-=rules.labPrice[0]
+    level=++profile.lab[offset+stat]
   }else{
-    check(stage<3&&profile.lab.slice(0,3).every(n=>n>=stage*3))
+    check(stage<3&&profile.lab.slice(offset,offset+3).every(n=>n>=stage*3))
     const key=stage===1?'redDiamonds':'greenRubies'
-    const price=stage===1?3:2
+    const price=rules.labPrice[stage]
     check(profile[key]>=price)
     profile[key]-=price
-    level=++profile.tulipStage
+    level=++profile.flowerStages[type]
+    if(type===0)profile.tulipStage=level
   }
   profile.rev++
   return {profile,success:true,chance:100,level}
 }
 
-export function upgradeLab(profile,body){
-  if(profile.rev!==body.rev)throw Object.assign(Error(),{status:409})
-  normalizeProfile(profile)
-  integer(body.type,10)
-  check(owns(profile,body.type))
-  if(body.type===0)return upgradePetal(profile,body)
-  integer(body.stat,2)
-  check(profile.diamonds>=1)
-  const idx=body.type*3+body.stat
-  const cur=profile.lab[idx]
-  const chance=Math.max(10,100-cur*10)
-  profile.diamonds-=1
-  const success=randomInt(0,100)<chance
-  if(success)profile.lab[idx]=cur+1
-  profile.rev++
-  return {profile,success,chance,level:profile.lab[idx]}
-}
-
-export function buyFlower(profile,body){
+export function buyFlower(profile,body,rules=defaults){
   if(profile.rev!==body.rev)throw Object.assign(Error(),{status:409})
   normalizeProfile(profile)
   integer(body.type,flowers.tiers.length-1)
@@ -227,7 +226,7 @@ export function buyFlower(profile,body){
     const t=body.type
     integer(body.level,3,2)
     check(owns(profile,t)&&body.level===profile.flowerLevels[t]+1)
-    const price=flowers['level'+body.level][flowers.tiers[t]]
+    const price=rules['level'+body.level][t]
     check(price>0&&body.price===price&&profile.diamonds>=price)
     profile.diamonds-=price
     profile.flowerLevels[t]=body.level
@@ -235,7 +234,7 @@ export function buyFlower(profile,body){
     return profile
   }
   check(body.op===undefined||body.op==='flower')
-  const price=flowers.prices[flowers.tiers[body.type]]
+  const price=rules.flowerPrice[body.type-3]
   check(!owns(profile,body.type)&&price>0&&body.price===price&&profile.diamonds>=price)
   profile.diamonds-=price
   profile.flowerOwned|=1<<body.type
@@ -250,12 +249,17 @@ export function resetUpgrades(profile,body){
   check(body.confirm===true)
   // Only collection and lab fields are reset. Ignore all client-supplied balances.
   const starter=initial()
-  for(const field of ['lab','tulipStage','flowerOwned','flowerLevels','deck',
+  for(const field of ['lab','tulipStage','flowerStages','flowerOwned','flowerLevels','deck',
                       'tulipActive','dewActive','tulipOwned','tulipLevels']){
     profile[field]=starter[field]
   }
   for(const slot of profile.slots??[]){
-    for(const plant of slot?.plants??[])if(plant.type===0)plant.fireCount=0
+    for(const plant of slot?.plants??[]){
+      if(plant.type===0)plant.fireCount=0
+      if(plant.type===1)plant.dewCount=0
+      if(plant.type===2)plant.volcanoCount=0
+    }
+    for(const bug of slot?.bugs??[])if(bug.moonUntil!==undefined)bug.moonUntil=0
   }
   profile.rev++
   return profile
@@ -263,24 +267,24 @@ export function resetUpgrades(profile,body){
 
 // Only this operation can grant a cast or modify its level. A stale client
 // cannot silently pay a different price or repeat a purchase.
-export function changeCast(profile,body){
+export function changeCast(profile,body,rules=defaults){
   if(profile.rev!==body.rev)throw Object.assign(Error(),{status:409})
   normalizeProfile(profile)
   const i=tulips.effects.findIndex(e=>e.id===body.effectId)
   check(i>=0)
-  const bit=1<<i, owned=i===4||(profile.tulipOwned&bit)!==0
+  const bit=1<<i, freeDew=i===4||i===5, owned=freeDew||(profile.tulipOwned&bit)!==0
   let price=0
   switch(body.op){
     case 'buy':
       check(!owned)
-      price=tulips.effects[i].price
+      price=rules.castPrice[i-1]
       break
     case 'equip':
       check(owned)
       break
     case 'upgrade':
-      check(i!==4&&owned&&profile.tulipLevels[i]<tulips.upgrades.length)
-      price=tulips.upgrades[profile.tulipLevels[i]]
+      check(!freeDew&&owned&&profile.tulipLevels[i]<tulips.upgrades.length)
+      price=rules.upgrade[profile.tulipLevels[i]]
       break
     default: check(false)
   }
@@ -288,8 +292,8 @@ export function changeCast(profile,body){
   profile.diamonds-=price
   if(body.op==='upgrade')profile.tulipLevels[i]++
   else {
-    if(i!==4)profile.tulipOwned|=bit
-    if(i===2||i===4)profile.dewActive=i
+    if(!freeDew)profile.tulipOwned|=bit
+    if(i===2||freeDew)profile.dewActive=i
     else profile.tulipActive=i
   }
   profile.rev++

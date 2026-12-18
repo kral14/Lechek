@@ -5,6 +5,7 @@ import {createHash,randomBytes,scrypt,timingSafeEqual} from 'node:crypto'
 import {promisify} from 'node:util'
 import {initial,advance,upgradeLab,normalizeProfile,changeCast,buyFlower,resetUpgrades} from './game.mjs'
 
+import {authorizeBalance,readBalance,balanceEditor} from './balance.mjs'
 import {adminMail,playerMail} from './mail.mjs'
 
 const secure=process.env.COOKIE_SECURE!=='false'
@@ -60,7 +61,7 @@ async function auth(req,res,body,register){
     })
     const native=req.headers['x-lechek']==='native'
     if(!native)cookie(res,token)
-    json(res,{name,profile,...(native?{token}:{})})
+    json(res,{name,profile,iceLance:true,...(native?{token}:{})})
   }finally{--running}
 }
 async function api(req,res,path){
@@ -68,11 +69,19 @@ async function api(req,res,path){
     await pool.query('SELECT 1 FROM lechek.players LIMIT 0')
     return json(res,{ok:true})
   }
+  if(path==='/api/balance'&&req.method==='GET')return json(res,await readBalance(pool))
+  const editor=path==='/api/admin/balance'
+  if(editor){
+    limit('balance:'+req.socket.remoteAddress,60)
+    authorizeBalance(req)
+    if(req.method==='GET')return json(res,await balanceEditor(pool))
+    if(req.method!=='POST')fail(405)
+  }
   const admin=path==='/api/admin/players'||path==='/api/admin/mail'
   if(admin){
     limit('mail:'+req.socket.remoteAddress,120)
     if(req.method==='GET')return json(res,await adminMail(req,path,{}))
-  }else if(!['web','native'].includes(req.headers['x-lechek']))fail(403)
+  }else if(!editor&&!['web','native'].includes(req.headers['x-lechek']))fail(403)
   let body={}
   if(req.method==='POST'){
     if(!/^application\/json\b/i.test(req.headers['content-type']||''))fail(415)
@@ -81,6 +90,7 @@ async function api(req,res,path){
     for await(const part of req){size+=part.length;if(size>49152)fail(413);chunks.push(part)}
     try{body=JSON.parse(Buffer.concat(chunks).toString())}catch{fail(400)}
     if(!body||typeof body!=='object')fail(400)
+    if(editor)return json(res,await transaction(db=>balanceEditor(db,body)))
     if(admin)return json(res,await adminMail(req,path,body))
     if(path==='/api/register'||path==='/api/login')return auth(req,res,body,path==='/api/register')
     if(!['/api/save','/api/reset-upgrades','/api/flower','/api/cast','/api/lab','/api/logout','/api/mail/list','/api/mail/read','/api/mail/claim'].includes(path))fail(405)
@@ -117,12 +127,18 @@ async function api(req,res,path){
     if(path.startsWith('/api/mail/'))return playerMail(db,player,path,body,profile)
     if(path==='/api/me'){
       await db.query("UPDATE lechek.sessions SET expires=now()+$2*interval '1 second' WHERE hash=$1",[id,rememberSeconds])
-      return {name,profile:normalizeProfile(profile)}
+      return {name,profile:normalizeProfile(profile),iceLance:true}
     }
     const previous=profile.medals||0
     const update=path==='/api/reset-upgrades'?resetUpgrades:path==='/api/save'?advance:path==='/api/cast'?changeCast:path==='/api/flower'?buyFlower:upgradeLab
     let outcome
-    try{outcome=update(profile,body)}catch(e){fail(e.status||422)}
+    const live=await readBalance(db)
+    const revision=Number(req.headers['x-balance-revision']??0)
+    if(!Number.isSafeInteger(revision)||revision<0||revision>live.revision)fail(422)
+    // Saving gameplay must keep working during a publish. Purchases require the displayed prices.
+    if(update!==advance&&update!==resetUpgrades&&revision!==live.revision)fail(412)
+    const costs=update===advance&&revision!==live.revision?(await readBalance(db,revision)).settings.cost:live.settings.cost
+    try{outcome=update(profile,body,live.settings,costs)}catch(e){fail(e.status||422)}
     const saved=await db.query(`UPDATE lechek.players SET profile=$1,changed=now()
       WHERE id=$2 AND (profile->>'rev')::int=$3`,[profile,player,body.rev])
     if(!saved.rowCount)fail(409)

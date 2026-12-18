@@ -6,6 +6,7 @@
     {"id":"tulip.cast.002","name":"Ləçək rəqsi",    "price":10,"power":30, "step":10},
     {"id":"tulip.cast.003","name":"Şəfəq kəpənəyi", "price":10,"power":300,"step":50},
     {"id":"tulip.cast.004","name":"Alov ürəyi", "price":10,"power":150,"step":10},
-    {"id":"dew.cast.001","name":"Şeh damcısı", "price":0,"power":0,"step":0}
+    {"id":"dew.cast.001","name":"Şeh damcısı", "price":0,"power":0,"step":0},
+    {"id":"dew.cast.002","name":"Buz nizəsi", "price":0,"power":0,"step":0}
   ]
 }

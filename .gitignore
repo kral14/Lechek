@@ -21,6 +21,16 @@ node_modules/
 /server/.cache/
 /server/public/Build/*.map
 *.pem
+*.key
+*.pfx
+*.p12
+*.ppk
+*.jks
+*.keystore
+*.p8
+*.dpapi
+/.signing/
+/ReleaseOut/
 __pycache__/
 /Tests/View*.png
 /Tests/phone-login.png
