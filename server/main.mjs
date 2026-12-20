@@ -6,7 +6,7 @@ import {promisify} from 'node:util'
 import {initial,advance,upgradeLab,normalizeProfile,changeCast,buyFlower,resetUpgrades} from './game.mjs'
 
 import {authorizeBalance,readBalance,balanceEditor} from './balance.mjs'
-import {challenge,identity,redeem,issueCode,exchangeCode} from './google.mjs'
+import {challenge,identity,redeem,desktopExchange} from './google.mjs'
 import {adminMail,playerMail} from './mail.mjs'
 
 const secure=process.env.COOKIE_SECURE!=='false'
@@ -75,7 +75,9 @@ async function auth(req,res,body,register){
 async function google(req,res,path,body){
   limit('google:'+req.socket.remoteAddress,60)
   const native=req.headers['x-lechek']==='native'
-  const link=path==='/api/google/link'||(path==='/api/google/challenge'&&body.link===true)
+  const exchange=path==='/api/google/desktop'
+  if((exchange||body.desktop===true)&&!native)fail(403)
+  const link=path==='/api/google/link'||((path==='/api/google/challenge'||exchange)&&body.link===true)
   let id='',owner
   if(link){
     const token=native?req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1]:
@@ -87,20 +89,10 @@ async function google(req,res,path,body){
     if(!owner)fail(401)
   }
   if(path==='/api/google/challenge'){
-    if(body.code!==undefined){
-      if(!native||body.issue)fail(400)
-      limit('exchange:'+req.socket.remoteAddress,15)
-      return json(res,await exchangeCode(pool,body.code,id))
-    }
-    if(body.issue===true&&(!native||link))fail(400)
-    return json(res,await challenge(pool,body.issue===true?'issue':id))
+    if(body.code!==undefined||body.issue===true)fail(400)
+    return json(res,await challenge(pool,id,body.desktop===true))
   }
-  if(path==='/api/google/code'){
-    if(!native)fail(403)
-    const phone=await identity(pool,body,'issue')
-    limit('issue:'+phone.subject,5)
-    return json(res,await transaction(db=>issueCode(db,phone)))
-  }
+  if(exchange)return json(res,await desktopExchange(pool,body,id))
   const proof=await identity(pool,body,id)
   if(link){
     limit('link:'+owner.id,8)
@@ -145,8 +137,7 @@ async function api(req,res,path){
     res.setHeader('X-Lechek-Skill-Lab','1')
     res.setHeader('X-Lechek-Lily','1')
     res.setHeader('X-Lechek-Rose','1')
-    res.setHeader('X-Lechek-Google','1')
-    res.setHeader('X-Lechek-Phone-Code','1')
+    res.setHeader('X-Lechek-Google','2')
     return json(res,{ok:true})
   }
   if(path==='/api/balance'&&req.method==='GET')return json(res,await readBalance(pool))
@@ -172,7 +163,7 @@ async function api(req,res,path){
     if(!body||typeof body!=='object')fail(400)
     if(editor)return json(res,await transaction(db=>balanceEditor(db,body)))
     if(admin)return json(res,await adminMail(req,path,body))
-    if(['/api/google/challenge','/api/google/login','/api/google/link','/api/google/code'].includes(path))return google(req,res,path,body)
+    if(['/api/google/challenge','/api/google/desktop','/api/google/login','/api/google/link'].includes(path))return google(req,res,path,body)
     if(path==='/api/register'||path==='/api/login')return auth(req,res,body,path==='/api/register')
     if(!['/api/save','/api/reset-upgrades','/api/flower','/api/cast','/api/lab','/api/logout','/api/mail/list','/api/mail/read','/api/mail/claim'].includes(path))fail(405)
   }else if(req.method!=='GET'||!['/api/me','/api/session','/api/achievements'].includes(path))fail(405)
