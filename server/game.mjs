@@ -11,27 +11,45 @@ function normalizeDeck(p){
 }
 // A single, revisioned profile per player. Counters are derived from run deltas.
 export const initial=()=>({rev:0,active:0,kills:0,flowers:0,wins:0,medals:0,diamonds:0,tulipStage:1,redDiamonds:0,greenRubies:0,flowerOwned:7,deck:[0,1,2],
-  flowerStages:flowers.tiers.map(()=>1),flowerLevels:flowers.tiers.map(t=>t===0?1:0),tulipOwned:1,tulipActive:0,dewActive:4,tulipLevels:[0,0,0,0],
+  flowerStages:flowers.tiers.map(()=>1),flowerLevels:flowers.tiers.map(t=>t===0?3:0),skinOwned:[1,1,1,0,0,0],activeSkins:Array(6).fill(0),tulipOwned:1,tulipActive:0,dewActive:4,tulipLevels:[0,0,0,0],
   stamina:5,staminaAt:0,
   skillLab:Array(flowers.tiers.length*12).fill(0),extraCasts:flowers.tiers.slice(2).map((_,i)=>6+i*3),skillOwned:0,
   best:[0,0,0,0,0,0],slots:[{},{},{},{},{},{}],bugKills:[0,0,0,0,0],flowerPlanted:Array(11).fill(0),lab:Array(33).fill(0)})
 // lab/flowerStages remain the live loadout. Park an inactive skill's
 // [form, damage or duration, rate, range] by its stable card ID.
 const legacyFormCards=[10,11,13,14]
-const paidCards=[...legacyFormCards,16,17]
+const paidCards=[5,7,8,...legacyFormCards,16,17]
 // Card 32 is beyond the range of JavaScript bitwise operators.
 const hasCard=(mask,id)=>Math.floor(mask/2**id)%2===1
 function ownsCard(p,id){
   return owns(p,Math.floor(id/3))&&(!paidCards.includes(id)||hasCard(p.skillOwned,id))
 }
+const skinPrices=[0,20,20]
+const skillSets=[[0,1,3],[4,2,5],[6,7,8],[9,10,11],[12,13,14],[15,16,17]]
+function normalizeSkins(p,legacy){
+  p.skinOwned=skillSets.map((cards,t)=>{
+    if(!owns(p,t))return 0
+    if(!legacy)return ((p.skinOwned[t]|0)&7)|1
+    // Migrate the highest unlocked look, including inactive skill progress, only once.
+    const stage=Math.min(3,Math.max(p.flowerStages[t],...cards.map(id=>p.skillLab[id*4])))
+    return (1<<stage)-1
+  })
+  p.activeSkins=resizeInt(p.activeSkins,skillSets.length).map((s,t)=>
+    !legacy&&s<3&&(p.skinOwned[t]&(1<<s))?s:0)
+}
 function normalizeSkills(p){
+  const legacy=!Array.isArray(p.skinOwned)
   if(!Array.isArray(p.skillLab)){
     // Previously the second and third Iris/Cactus spells were granted by form.
     p.skillOwned=0
     for(const id of legacyFormCards)if(p.flowerStages[Math.floor(id/3)]>id%3)p.skillOwned+=2**id
   }
+  // Existing players keep the previously included Dew lance and both Pumpkin cards.
+  if(legacy)p.skillOwned=(p.skillOwned|0)|(1<<5)|(1<<7)|(1<<8)
   p.skillOwned=paidCards.reduce((mask,id)=>hasCard(p.skillOwned,id)?mask+2**id:mask,0)
   p.skillLab=resizeInt(p.skillLab,flowers.tiers.length*12)
+  normalizeSkins(p,legacy)
+  if(p.dewActive===5&&!hasCard(p.skillOwned,5))p.dewActive=4
   p.extraCasts=resizeInt(p.extraCasts,flowers.tiers.length-2).map((id,n)=>
     Math.floor(id/3)===n+2&&(id%3===0||ownsCard(p,id))?id:n>=3?6+n*3:0)
 }
@@ -94,12 +112,13 @@ export function normalizeProfile(p){
     const stage=p.flowerStages?.[i]
     return owns(p,i)&&(stage===2||stage===3)?stage:1
   })
-  p.flowerLevels=resizeInt(p.flowerLevels,flowers.tiers.length).map((v,i)=>owns(p,i)?Math.min(3,Math.max(1,v)):0)
+  // Older clients read these caps. Both gold upgrades are available on ownership.
+  p.flowerLevels=flowers.tiers.map((_,i)=>owns(p,i)?3:0)
   normalizeDeck(p)
   p.bugKills=resizeInt(p.bugKills,5)
   p.flowerPlanted=resizeInt(p.flowerPlanted,11)
   p.lab=resizeInt(p.lab,33)
-  // Legacy slot 2 remains the butterfly entitlement. Slots 4 and 5 are the two free Dew shots.
+  // Slot 2 remains the butterfly entitlement. The lance uses skillOwned, not tulipOwned.
   p.tulipOwned=((p.tulipOwned|0)&15)|1
   if(p.tulipActive===2)p.dewActive=2
   if(p.dewActive!==5&&(p.dewActive!==2||!(p.tulipOwned&4)))p.dewActive=4
@@ -408,14 +427,17 @@ export function buyFlower(profile,body,rules=defaults){
   if(profile.rev!==body.rev)throw Object.assign(Error(),{status:409})
   normalizeProfile(profile)
   integer(body.type,flowers.tiers.length-1)
-  if(body.op==='level'){
+  if(body.op==='skin'||body.op==='equipSkin'){
     const t=body.type
-    integer(body.level,3,2)
-    check(owns(profile,t)&&body.level===profile.flowerLevels[t]+1)
-    const price=rules['level'+body.level][t]
-    check(price>0&&body.price===price&&profile.diamonds>=price)
+    integer(body.level,3,1)
+    check(t<skillSets.length&&owns(profile,t))
+    const index=body.level-1, bit=1<<index, known=(profile.skinOwned[t]&bit)!==0
+    const price=known?0:skinPrices[index]
+    check(known?body.op==='equipSkin'&&profile.activeSkins[t]!==index:body.op==='skin')
+    check(body.price===price&&profile.diamonds>=price)
     profile.diamonds-=price
-    profile.flowerLevels[t]=body.level
+    profile.skinOwned[t]|=bit
+    profile.activeSkins[t]=index
     profile.rev++
     return profile
   }
@@ -424,7 +446,8 @@ export function buyFlower(profile,body,rules=defaults){
   check(!owns(profile,body.type)&&price>0&&body.price===price&&profile.diamonds>=price)
   profile.diamonds-=price
   profile.flowerOwned|=1<<body.type
-  profile.flowerLevels[body.type]=1
+  profile.flowerLevels[body.type]=3
+  if(body.type<skillSets.length)profile.skinOwned[body.type]=1
   normalizeDeck(profile)
   profile.rev++
   return profile
@@ -436,7 +459,7 @@ export function resetUpgrades(profile,body){
   // Only collection and lab fields are reset. Ignore all client-supplied balances.
   const starter=initial()
   for(const field of ['lab','tulipStage','flowerStages','flowerOwned','flowerLevels','deck',
-                      'tulipActive','dewActive','tulipOwned','tulipLevels','skillLab','extraCasts','skillOwned']){
+                      'tulipActive','dewActive','tulipOwned','tulipLevels','skillLab','extraCasts','skillOwned','skinOwned','activeSkins']){
     profile[field]=starter[field]
   }
   for(const slot of profile.slots??[]){
@@ -479,18 +502,19 @@ export function changeCast(profile,body,rules=defaults){
   }
   const i=tulips.effects.findIndex(e=>e.id===body.effectId)
   check(i>=0)
-  const bit=1<<i, freeDew=i===4||i===5, owned=freeDew||(profile.tulipOwned&bit)!==0
+  const bit=1<<i, dewShot=i===4||i===5
+  const owned=i===5?hasCard(profile.skillOwned,5):i===4||(profile.tulipOwned&bit)!==0
   let price=0
   switch(body.op){
     case 'buy':
       check(!owned)
-      price=rules.castPrice[i-1]
+      price=i===5?10:rules.castPrice[i-1]
       break
     case 'equip':
       check(owned)
       break
     case 'upgrade':
-      check(!freeDew&&owned&&profile.tulipLevels[i]<tulips.upgrades.length)
+      check(!dewShot&&owned&&profile.tulipLevels[i]<tulips.upgrades.length)
       price=rules.upgrade[profile.tulipLevels[i]]
       break
     default: check(false)
@@ -499,8 +523,9 @@ export function changeCast(profile,body,rules=defaults){
   profile.diamonds-=price
   if(body.op==='upgrade')profile.tulipLevels[i]++
   else {
-    if(!freeDew)profile.tulipOwned|=bit
-    equipSkill(profile,i===2||freeDew?1:0,i)
+    if(i===5&&!owned)profile.skillOwned|=1<<5
+    if(!dewShot)profile.tulipOwned|=bit
+    equipSkill(profile,i===2||dewShot?1:0,i)
   }
   profile.rev++
   return profile
