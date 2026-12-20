@@ -12,26 +12,28 @@ function normalizeDeck(p){
 // A single, revisioned profile per player. Counters are derived from run deltas.
 export const initial=()=>({rev:0,active:0,kills:0,flowers:0,wins:0,medals:0,diamonds:0,tulipStage:1,redDiamonds:0,greenRubies:0,flowerOwned:7,deck:[0,1,2],
   flowerStages:flowers.tiers.map(()=>1),flowerLevels:flowers.tiers.map(t=>t===0?1:0),tulipOwned:1,tulipActive:0,dewActive:4,tulipLevels:[0,0,0,0],
-  skillLab:Array(72).fill(0),extraCasts:[6,9,12,15],skillOwned:0,
+  stamina:5,staminaAt:0,
+  skillLab:Array(flowers.tiers.length*12).fill(0),extraCasts:flowers.tiers.slice(2).map((_,i)=>6+i*3),skillOwned:0,
   best:[0,0,0,0,0,0],slots:[{},{},{},{},{},{}],bugKills:[0,0,0,0,0],flowerPlanted:Array(11).fill(0),lab:Array(33).fill(0)})
 // lab/flowerStages remain the live loadout. Park an inactive skill's
 // [form, damage or duration, rate, range] by its stable card ID.
 const legacyFormCards=[10,11,13,14]
 const paidCards=[...legacyFormCards,16,17]
-const paidMask=paidCards.reduce((mask,id)=>mask|(1<<id),0)
+// Card 32 is beyond the range of JavaScript bitwise operators.
+const hasCard=(mask,id)=>Math.floor(mask/2**id)%2===1
 function ownsCard(p,id){
-  return owns(p,Math.floor(id/3))&&(!paidCards.includes(id)||!!(p.skillOwned&(1<<id)))
+  return owns(p,Math.floor(id/3))&&(!paidCards.includes(id)||hasCard(p.skillOwned,id))
 }
 function normalizeSkills(p){
   if(!Array.isArray(p.skillLab)){
     // Previously the second and third Iris/Cactus spells were granted by form.
     p.skillOwned=0
-    for(const id of legacyFormCards)if(p.flowerStages[Math.floor(id/3)]>id%3)p.skillOwned|=1<<id
+    for(const id of legacyFormCards)if(p.flowerStages[Math.floor(id/3)]>id%3)p.skillOwned+=2**id
   }
-  p.skillOwned&=paidMask
-  p.skillLab=resizeInt(p.skillLab,72)
-  p.extraCasts=resizeInt(p.extraCasts,4).map((id,n)=>
-    Math.floor(id/3)===n+2&&(id%3===0||ownsCard(p,id))?id:n===3?15:0)
+  p.skillOwned=paidCards.reduce((mask,id)=>hasCard(p.skillOwned,id)?mask+2**id:mask,0)
+  p.skillLab=resizeInt(p.skillLab,flowers.tiers.length*12)
+  p.extraCasts=resizeInt(p.extraCasts,flowers.tiers.length-2).map((id,n)=>
+    Math.floor(id/3)===n+2&&(id%3===0||ownsCard(p,id))?id:n>=3?6+n*3:0)
 }
 function activeSkill(p,type,previous){
   if(type===0)return p.tulipActive
@@ -66,7 +68,18 @@ function resizeInt(arr,len){
   if(Array.isArray(arr))for(let i=0;i<Math.min(arr.length,len);i++)out[i]=Math.max(0,arr[i]|0)
   return out
 }
+const capacity=5, interval=900
+export function refill(p,now=Math.floor(Date.now()/1000)){
+  if(!Number.isInteger(p.stamina)||p.stamina<0||p.stamina>capacity)p.stamina=capacity
+  if(p.stamina===capacity){p.staminaAt=0;return}
+  if(!Number.isSafeInteger(p.staminaAt)||p.staminaAt<=0)p.staminaAt=now+interval
+  if(now<p.staminaAt)return
+  const ticks=1+Math.floor((now-p.staminaAt)/interval)
+  p.stamina=Math.min(capacity,p.stamina+ticks)
+  p.staminaAt=p.stamina===capacity?0:p.staminaAt+ticks*interval
+}
 export function normalizeProfile(p){
+  refill(p)
   if(!Number.isInteger(p.diamonds)||p.diamonds<0)p.diamonds=0
   if(!Number.isInteger(p.tulipStage)||p.tulipStage<1||p.tulipStage>3)p.tulipStage=1
   for(const key of ['redDiamonds','greenRubies'])if(!Number.isSafeInteger(p[key])||p[key]<0)p[key]=0
@@ -169,6 +182,11 @@ function validate(s,costs,previous){
       integer(b.bleedIn,active?30:0,active?1:0)
       integer(b.bleedPower,active?100000:0,active?1:0)
     }
+    if(b.poisonLeft!==undefined||b.poisonIn!==undefined||b.poisonPower!==undefined){
+      integer(b.poisonLeft,120)
+      integer(b.poisonIn,b.poisonLeft?30:0,b.poisonLeft?1:0)
+      real(b.poisonPower,b.poisonLeft?100000:0)
+    }
     if(b.vine!==undefined)real(b.vine,Math.min(b.slow,3))
     if(b.armor!==undefined)real(b.armor,100000)
     if(b.armorMax!==undefined)real(b.armorMax,100000)
@@ -188,13 +206,75 @@ function validate(s,costs,previous){
   }
 }
 const won=s=>s.wave===25&&!s.playing&&s.lives>0
-export function advance(profile,body,rules=defaults,costs=rules.cost){
+const cleared=s=>Math.max(0,(s?.wave||0)-(s?.playing||s?.lives===0?1:0))
+const unfinished=s=>s?.version===1&&s.lives>0&&!won(s)
+export function changeEnergy(p,body,rules=defaults){
+  if(p.rev!==body.rev)throw Object.assign(Error(),{status:409})
+  normalizeProfile(p)
+  const {op,map}=body
+  if(op==='buy'){
+    check(p.stamina<capacity&&p.diamonds>=1)
+    p.diamonds--
+    if(++p.stamina===capacity)p.staminaAt=0
+  }else{
+    integer(map,5)
+    check(map===0||p.best[map-1]>=25)
+    check(op==='enter'||op==='restart')
+    // Zero = no entry, otherwise 1 + milestones cleared before migration.
+    // An empty slot from a deck edit is not a run.
+    const runs=p.battleRuns??p.slots.map(s=>unfinished(s)&&(s.wave||s.planted)?1+Math.floor(cleared(s)/5):0)
+    if(op==='restart'||!runs[map]||!unfinished(p.slots[map])){
+      if(!p.stamina)throw Object.assign(Error(),{status:403})
+      if(p.stamina--===capacity)p.staminaAt=Math.floor(Date.now()/1000)+interval
+      // A committed start is already resumable even if the response is lost.
+      p.slots[map]={version:1,map,money:rules.startGold[0],lives:15,wave:0,kills:0,energy:0,
+        planted:0,blooms:0,serial:0,unspawned:0,playing:false,time:0,timer:0,bloom:0,
+        plants:[],bugs:[],bugKills:Array(5).fill(0),flowerPlanted:Array(11).fill(0)}
+      runs[map]=1
+    }
+    p.battleRuns=runs
+    p.active=map
+  }
+  p.rev++
+  return p
+}
+export function advance(profile,body,rules=defaults,costs=rules.cost,counts=rules.count){
   if(profile.rev!==body.rev)throw Object.assign(Error(),{status:409})
   normalizeProfile(profile)
   const s=body.slot
   validate(s,costs,body.reset===true?null:profile.slots[s?.map])
   check(s.map===0||profile.best[s.map-1]>=25)
   let old=profile.slots[s.map]
+  // Older clients keep their previous reward schedule until the first energy entry.
+  let waveBonus=0
+  if(profile.battleRuns){
+    check(!body.reset)
+    if(!profile.battleRuns[s.map]&&!old.wave&&!old.planted){
+      check(!s.wave&&!s.planted&&!s.serial&&!s.kills&&s.lives===15)
+      check(!s.bugKills?.some(Boolean)&&!s.flowerPlanted?.some(Boolean))
+    }else{
+      check(old.version===1&&cleared(s)>=cleared(old)&&s.serial>=old.serial)
+      if(!unfinished(old))check(s.wave===old.wave&&s.playing===old.playing&&s.lives===old.lives&&s.kills===old.kills)
+      const expected=counts.slice(old.wave,s.wave).reduce((sum,n)=>sum+n,old.serial+old.unspawned)
+      check(s.serial+s.unspawned===expected)
+      const escaped=s.serial-s.kills-s.bugs.length
+      // Multiple enemies can cross together on the last frame. Lives clamp to zero.
+      check(escaped>=old.serial-old.kills-old.bugs.length&&(s.lives===0||escaped<=15-s.lives))
+      check(escaped*5>=15-s.lives)
+      for(const [key,count] of [['bugKills','kills'],['flowerPlanted','planted']]){
+        check(Array.isArray(s[key]))
+        let delta=0
+        for(const [i,n] of s[key].entries()){
+          const prior=old[key]?.[i]||0
+          check(n>=prior)
+          delta+=n-prior
+        }
+        check(delta===s[count]-old[count])
+      }
+      waveBonus=Math.floor(cleared(s)/5)-Math.floor(cleared(old)/5)
+      if(waveBonus)check(profile.battleRuns[s.map]&&s.kills+15-s.lives>=cleared(s))
+    }
+  }
   if(body.reset===true)old={}
   if(old.version){
     check(old.wave<=s.wave && old.kills<=s.kills && old.planted<=s.planted && old.lives>=s.lives)
@@ -217,7 +297,7 @@ export function advance(profile,body,rules=defaults,costs=rules.cost){
   const oldKills=profile.kills,oldWins=profile.wins
   profile.kills+=s.kills-(old.kills||0)
   profile.flowers+=s.planted-(old.planted||0)
-  let earned=0
+  let earned=waveBonus
   if(Array.isArray(s.bugKills)){
     for(let b=0;b<5;b++){
       const prev=profile.bugKills[b]
@@ -239,7 +319,7 @@ export function advance(profile,body,rules=defaults,costs=rules.cost){
   if(won(s)&&!won(old)){profile.wins++;earned+=rules.blue[2]}
   earnPetals(profile,oldKills,oldWins,rules)
   if(earned>0)profile.diamonds+=earned
-  profile.best[s.map]=Math.max(profile.best[s.map],s.wave-(s.playing?1:0))
+  profile.best[s.map]=Math.max(profile.best[s.map],cleared(s))
   const unlocked=[profile.flowers>=1,profile.kills>=25,s.plants.some(p=>p.level===3),s.blooms>0,
     profile.best.some(v=>v>=5),profile.kills>=100,profile.wins>0,won(s)&&s.lives===15,
     profile.best.every(v=>v===25),profile.kills>=500]
@@ -330,6 +410,7 @@ export function resetUpgrades(profile,body){
     for(const bug of slot?.bugs??[]){
       if(bug.moonUntil!==undefined)bug.moonUntil=0
       if(bug.bleedLeft!==undefined)bug.bleedLeft=bug.bleedIn=bug.bleedPower=0
+      if(bug.poisonLeft!==undefined)bug.poisonLeft=bug.poisonIn=bug.poisonPower=0
       if(bug.deepWound!==undefined)bug.deepWound=false
     }
   }
@@ -351,7 +432,7 @@ export function changeCast(profile,body,rules=defaults){
     check(known?op==='equip'&&price===0:op==='buy'&&price===10)
     check(profile.diamonds>=price)
     equipSkill(profile,type,skill,body.previous)
-    if(!known)profile.skillOwned|=1<<skill
+    if(!known)profile.skillOwned+=2**skill
     profile.diamonds-=price
     profile.rev++
     return profile

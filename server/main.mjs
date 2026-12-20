@@ -3,7 +3,7 @@ import {pathToFileURL} from 'node:url'
 import {pool,transaction,setup,addAchievements} from './database.mjs'
 import {createHash,randomBytes,scrypt,timingSafeEqual} from 'node:crypto'
 import {promisify} from 'node:util'
-import {initial,advance,upgradeLab,normalizeProfile,changeCast,buyFlower,resetUpgrades} from './game.mjs'
+import {initial,advance,changeEnergy,upgradeLab,normalizeProfile,changeCast,buyFlower,resetUpgrades} from './game.mjs'
 
 import {authorizeBalance,readBalance,balanceEditor} from './balance.mjs'
 import {challenge,identity,redeem,desktopExchange} from './google.mjs'
@@ -48,7 +48,7 @@ async function openSession(db,player,token){
     ON CONFLICT(player) DO UPDATE SET hash=excluded.hash,expires=excluded.expires`,
     [hash(token),player,rememberSeconds])
   const {rows:[user]}=await db.query('SELECT name,profile,google_sub FROM lechek.players WHERE id=$1',[player])
-  return {name:user.name,profile:normalizeProfile(user.profile),googleLinked:!!user.google_sub,iceLance:true}
+  return {name:user.name,serverTime:Math.floor(Date.now()/1000),profile:normalizeProfile(user.profile),googleLinked:!!user.google_sub,iceLance:true}
 }
 async function auth(req,res,body,register){
   const name=String(body.name||'').trim().toLowerCase()
@@ -137,6 +137,7 @@ async function api(req,res,path){
     res.setHeader('X-Lechek-Skill-Lab','1')
     res.setHeader('X-Lechek-Lily','1')
     res.setHeader('X-Lechek-Rose','1')
+    res.setHeader('X-Lechek-Energy','1')
     res.setHeader('X-Lechek-Google','2')
     return json(res,{ok:true})
   }
@@ -165,7 +166,7 @@ async function api(req,res,path){
     if(admin)return json(res,await adminMail(req,path,body))
     if(['/api/google/challenge','/api/google/desktop','/api/google/login','/api/google/link'].includes(path))return google(req,res,path,body)
     if(path==='/api/register'||path==='/api/login')return auth(req,res,body,path==='/api/register')
-    if(!['/api/save','/api/reset-upgrades','/api/flower','/api/cast','/api/lab','/api/logout','/api/mail/list','/api/mail/read','/api/mail/claim'].includes(path))fail(405)
+    if(!['/api/energy','/api/save','/api/reset-upgrades','/api/flower','/api/cast','/api/lab','/api/logout','/api/mail/list','/api/mail/read','/api/mail/claim'].includes(path))fail(405)
   }else if(req.method!=='GET'||!['/api/me','/api/session','/api/achievements'].includes(path))fail(405)
   const native=req.headers['x-lechek']==='native'
   const token=native?req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1]:
@@ -199,24 +200,24 @@ async function api(req,res,path){
     if(path.startsWith('/api/mail/'))return playerMail(db,player,path,body,profile)
     if(path==='/api/me'){
       await db.query("UPDATE lechek.sessions SET expires=now()+$2*interval '1 second' WHERE hash=$1",[id,rememberSeconds])
-      return {name,profile:normalizeProfile(profile),iceLance:true,googleLinked:!!google_sub}
+      return {name,serverTime:Math.floor(Date.now()/1000),profile:normalizeProfile(profile),iceLance:true,googleLinked:!!google_sub}
     }
     const previous=profile.medals||0
-    const update=path==='/api/reset-upgrades'?resetUpgrades:path==='/api/save'?advance:path==='/api/cast'?changeCast:path==='/api/flower'?buyFlower:upgradeLab
+    const update=path==='/api/energy'?changeEnergy:path==='/api/reset-upgrades'?resetUpgrades:path==='/api/save'?advance:path==='/api/cast'?changeCast:path==='/api/flower'?buyFlower:upgradeLab
     let outcome
     const live=await readBalance(db)
     const revision=Number(req.headers['x-balance-revision']??0)
     if(!Number.isSafeInteger(revision)||revision<0||revision>live.revision)fail(422)
     // Saving gameplay must keep working during a publish. Purchases require the displayed prices.
     if(update!==advance&&update!==resetUpgrades&&revision!==live.revision)fail(412)
-    const costs=update===advance&&revision!==live.revision?(await readBalance(db,revision)).settings.cost:live.settings.cost
-    try{outcome=update(profile,body,live.settings,costs)}catch(e){fail(e.status||422)}
+    const played=update===advance&&revision!==live.revision?(await readBalance(db,revision)).settings:live.settings
+    try{outcome=update(profile,body,live.settings,played.cost,played.count)}catch(e){fail(e.status||422)}
     const saved=await db.query(`UPDATE lechek.players SET profile=$1,changed=now()
       WHERE id=$2 AND (profile->>'rev')::int=$3`,[profile,player,body.rev])
     if(!saved.rowCount)fail(409)
     const added=profile.medals&~previous
     if(added)await addAchievements(db,player,added)
-    return path==='/api/lab'?{name,...outcome}:{name,profile}
+    return path==='/api/lab'?{name,...outcome}:{name,profile,serverTime:Math.floor(Date.now()/1000)}
   })
   if(path==='/api/me'&&!native)cookie(res,token)
   return json(res,result)
