@@ -158,7 +158,11 @@ function validate(s,costs,previous){
       check(b.slow===Math.max(b.slow1,b.slow2,b.slow3))
     }
     if(b.moonUntil!==undefined)real(b.moonUntil,s.time+3.01)
-    // Older saves omit all three fields. A puncture lasts 3 seconds at 60 Hz.
+    // Older saves omit deepWound. Only an active ground bleed may persist indefinitely.
+    if(b.deepWound!==undefined){
+      check(typeof b.deepWound==='boolean')
+      if(b.deepWound)check(b.type!==3&&b.bleedLeft===180)
+    }
     if(b.bleedLeft!==undefined||b.bleedIn!==undefined||b.bleedPower!==undefined){
       integer(b.bleedLeft,b.type===3?0:180)
       const active=b.bleedLeft>0
@@ -326,6 +330,7 @@ export function resetUpgrades(profile,body){
     for(const bug of slot?.bugs??[]){
       if(bug.moonUntil!==undefined)bug.moonUntil=0
       if(bug.bleedLeft!==undefined)bug.bleedLeft=bug.bleedIn=bug.bleedPower=0
+      if(bug.deepWound!==undefined)bug.deepWound=false
     }
   }
   profile.rev++
