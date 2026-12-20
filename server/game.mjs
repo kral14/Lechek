@@ -10,7 +10,7 @@ function normalizeDeck(p){
   p.deck=deck
 }
 // A single, revisioned profile per player. Counters are derived from run deltas.
-export const initial=()=>({rev:0,active:0,kills:0,flowers:0,wins:0,medals:0,diamonds:0,tulipStage:1,redDiamonds:0,greenRubies:0,flowerOwned:7,deck:[0,1,2],
+export const initial=()=>({rev:0,active:0,kills:0,flowers:0,wins:0,medals:0,diamonds:0,tulipStage:1,redDiamonds:0,greenRubies:0,iceQueen:false,flowerOwned:7,deck:[0,1,2],
   flowerStages:flowers.tiers.map(()=>1),flowerLevels:flowers.tiers.map(t=>t===0?3:0),skinOwned:[1,1,1,0,0,0],activeSkins:Array(6).fill(0),tulipOwned:1,tulipActive:0,dewActive:4,tulipLevels:[0,0,0,0],
   stamina:5,staminaAt:0,daily:dailyState(),
   skillLab:Array(flowers.tiers.length*12).fill(0),extraCasts:flowers.tiers.slice(2).map((_,i)=>6+i*3),skillOwned:0,
@@ -117,6 +117,7 @@ export function claimDaily(p,body){
   return p
 }
 export function normalizeProfile(p){
+  p.iceQueen=p.iceQueen===true
   refill(p)
   p.daily=dailyState(p.daily)
   if(!Number.isInteger(p.diamonds)||p.diamonds<0)p.diamonds=0
@@ -181,6 +182,7 @@ function validate(s,costs,previous){
   for(const p of s.plants){
     integer(p.cell,134);integer(p.type,10);integer(p.level,3,1)
     if(p.volcanoCount!==undefined)integer(p.volcanoCount,p.type===2?4:0)
+    if(p.iceTicks!==undefined)integer(p.iceTicks,p.type===5&&p.level===3?720:0)
     if(p.lilyCount!==undefined)integer(p.lilyCount,p.type===5?3:0)
     // 8 seconds at 60 ticks/s plus 5 gaps of 9 ticks during the volley.
     if(p.cactusTicks!==undefined)integer(p.cactusTicks,p.type===4?480+5*9:0)
@@ -254,7 +256,9 @@ function validate(s,costs,previous){
     if(b.armorMax!==undefined)real(b.armorMax,100000)
     if(b.armorTier!==undefined)integer(b.armorTier,3)
     if(b.pendingFreeze!==undefined)real(b.pendingFreeze,.451)
-    if(b.frozen!==undefined)real(b.frozen,1)
+    if(b.iceStay!==undefined)integer(b.iceStay,b.type===3?0:119,b.type===3?0:-1)
+    if(b.icePower!==undefined)integer(b.icePower,b.type!==3&&b.frozen>0?100000:0)
+    if(b.frozen!==undefined)real(b.frozen,b.icePower?2:1)
     if(b.freezeLock!==undefined)real(b.freezeLock,tulips.freezeCooldownMs/1000)
     real(b.pos.x,14);real(b.pos.y,8);real(b.dir.x,1.01,-1.01);real(b.dir.y,1.01,-1.01)
   }
@@ -364,6 +368,12 @@ export function advance(profile,body,rules=defaults,costs=rules.cost,counts=rule
     for(const type of body.deck)check(owns(profile,type))
     profile.deck=body.deck
   }
+  const queens=s.plants.filter(p=>p.iceTicks>0).length
+  if(queens){
+    check(profile.iceQueen&&owns(profile,1)&&owns(profile,5))
+    check(s.flowerPlanted?.[1]>=queens+s.plants.filter(p=>p.type===1).length&&s.flowerPlanted[5]>=queens)
+  }
+  if(!profile.iceQueen)check(!s.bugs.some(b=>b.icePower||b.iceStay))
   // Old checkpoints may contain a tower placed before the collection was introduced.
   for(const plant of s.plants){
     const retained=old.plants?.find(p=>p.type===plant.type&&p.cell===plant.cell)
@@ -454,6 +464,14 @@ export function buyFlower(profile,body,rules=defaults){
   if(profile.rev!==body.rev)throw Object.assign(Error(),{status:409})
   normalizeProfile(profile)
   integer(body.type,flowers.tiers.length-1)
+  if(body.op==='iceQueen'){
+    check(body.type===5&&owns(profile,1)&&owns(profile,5)&&!profile.iceQueen)
+    check(body.price===10&&profile.greenRubies>=10)
+    profile.greenRubies-=10
+    profile.iceQueen=true
+    profile.rev++
+    return profile
+  }
   if(body.op==='skin'||body.op==='equipSkin'){
     const t=body.type
     integer(body.level,3,1)
@@ -485,7 +503,7 @@ export function resetUpgrades(profile,body){
   check(body.confirm===true)
   // Only collection and lab fields are reset. Ignore all client-supplied balances.
   const starter=initial()
-  for(const field of ['lab','tulipStage','flowerStages','flowerOwned','flowerLevels','deck',
+  for(const field of ['iceQueen','lab','tulipStage','flowerStages','flowerOwned','flowerLevels','deck',
                       'tulipActive','dewActive','tulipOwned','tulipLevels','skillLab','extraCasts','skillOwned','skinOwned','activeSkins']){
     profile[field]=starter[field]
   }
@@ -495,9 +513,12 @@ export function resetUpgrades(profile,body){
       if(plant.type===1)plant.dewCount=0
       if(plant.type===2)plant.volcanoCount=0
       if(plant.type===4)plant.cactusTicks=0
-      if(plant.type===5)plant.lilyCount=0
+      if(plant.type===5){plant.lilyCount=0;if(plant.iceTicks!==undefined)plant.iceTicks=0}
     }
     for(const bug of slot?.bugs??[]){
+      if(bug.icePower)bug.frozen=0
+      if(bug.iceStay!==undefined)bug.iceStay=0
+      if(bug.icePower!==undefined)bug.icePower=0
       if(bug.moonUntil!==undefined)bug.moonUntil=0
       if(bug.bleedLeft!==undefined)bug.bleedLeft=bug.bleedIn=bug.bleedPower=0
       if(bug.poisonLeft!==undefined)bug.poisonLeft=bug.poisonIn=bug.poisonPower=0
