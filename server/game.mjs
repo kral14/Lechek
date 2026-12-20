@@ -12,11 +12,12 @@ function normalizeDeck(p){
 // A single, revisioned profile per player. Counters are derived from run deltas.
 export const initial=()=>({rev:0,active:0,kills:0,flowers:0,wins:0,medals:0,diamonds:0,tulipStage:1,redDiamonds:0,greenRubies:0,flowerOwned:7,deck:[0,1,2],
   flowerStages:flowers.tiers.map(()=>1),flowerLevels:flowers.tiers.map(t=>t===0?1:0),tulipOwned:1,tulipActive:0,dewActive:4,tulipLevels:[0,0,0,0],
-  skillLab:Array(60).fill(0),extraCasts:[6,9,12],skillOwned:0,
+  skillLab:Array(72).fill(0),extraCasts:[6,9,12,15],skillOwned:0,
   best:[0,0,0,0,0,0],slots:[{},{},{},{},{},{}],bugKills:[0,0,0,0,0],flowerPlanted:Array(11).fill(0),lab:Array(33).fill(0)})
 // lab/flowerStages remain the live loadout. Park an inactive skill's
 // [form, damage or duration, rate, range] by its stable card ID.
-const paidCards=[10,11,13,14]
+const legacyFormCards=[10,11,13,14]
+const paidCards=[...legacyFormCards,16,17]
 const paidMask=paidCards.reduce((mask,id)=>mask|(1<<id),0)
 function ownsCard(p,id){
   return owns(p,Math.floor(id/3))&&(!paidCards.includes(id)||!!(p.skillOwned&(1<<id)))
@@ -25,12 +26,12 @@ function normalizeSkills(p){
   if(!Array.isArray(p.skillLab)){
     // Previously the second and third Iris/Cactus spells were granted by form.
     p.skillOwned=0
-    for(const id of paidCards)if(p.flowerStages[Math.floor(id/3)]>id%3)p.skillOwned|=1<<id
+    for(const id of legacyFormCards)if(p.flowerStages[Math.floor(id/3)]>id%3)p.skillOwned|=1<<id
   }
   p.skillOwned&=paidMask
-  p.skillLab=resizeInt(p.skillLab,60)
-  p.extraCasts=resizeInt(p.extraCasts,3).map((id,n)=>
-    Math.floor(id/3)===n+2&&(id%3===0||ownsCard(p,id))?id:0)
+  p.skillLab=resizeInt(p.skillLab,72)
+  p.extraCasts=resizeInt(p.extraCasts,4).map((id,n)=>
+    Math.floor(id/3)===n+2&&(id%3===0||ownsCard(p,id))?id:n===3?15:0)
 }
 function activeSkill(p,type,previous){
   if(type===0)return p.tulipActive
@@ -123,6 +124,7 @@ function validate(s,costs,previous){
   for(const p of s.plants){
     integer(p.cell,134);integer(p.type,10);integer(p.level,3,1)
     if(p.volcanoCount!==undefined)integer(p.volcanoCount,p.type===2?4:0)
+    if(p.lilyCount!==undefined)integer(p.lilyCount,p.type===5?3:0)
     // 8 seconds at 60 ticks/s plus 5 gaps of 9 ticks during the volley.
     if(p.cactusTicks!==undefined)integer(p.cactusTicks,p.type===4?480+5*9:0)
     if(p.dewCount!==undefined)integer(p.dewCount,p.type===1?4:0)
@@ -252,7 +254,7 @@ export function upgradeLab(profile,body,rules=defaults){
   // Legacy clients only know the first lab and cannot request evolution.
   const stage=body.stage===undefined&&stat<3?1:body.stage
   check(stage===profile.flowerStages[type])
-  if(type<5&&body.skill!==undefined)check(body.skill===activeSkill(profile,type,body.skill))
+  if(type<6&&body.skill!==undefined)check(body.skill===activeSkill(profile,type,body.skill))
   let level
   if(stat<3){
     check(profile.diamonds>=rules.labPrice[0]&&profile.lab[offset+stat]<3*stage)
@@ -312,6 +314,7 @@ export function resetUpgrades(profile,body){
       if(plant.type===1)plant.dewCount=0
       if(plant.type===2)plant.volcanoCount=0
       if(plant.type===4)plant.cactusTicks=0
+      if(plant.type===5)plant.lilyCount=0
     }
     for(const bug of slot?.bugs??[])if(bug.moonUntil!==undefined)bug.moonUntil=0
   }
@@ -326,7 +329,7 @@ export function changeCast(profile,body,rules=defaults){
   normalizeProfile(profile)
   if(!body.effectId){
     const {type,skill,op,price}=body
-    integer(type,4,2)
+    integer(type,5,2)
     integer(skill,type*3+2,type*3)
     check(owns(profile,type))
     const known=ownsCard(profile,skill)

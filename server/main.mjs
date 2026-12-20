@@ -68,6 +68,7 @@ async function api(req,res,path){
   if(path==='/api/health'&&req.method==='GET'){
     await pool.query('SELECT 1 FROM lechek.players LIMIT 0')
     res.setHeader('X-Lechek-Skill-Lab','1')
+    res.setHeader('X-Lechek-Lily','1')
     return json(res,{ok:true})
   }
   if(path==='/api/balance'&&req.method==='GET')return json(res,await readBalance(pool))
