@@ -12,7 +12,7 @@ function normalizeDeck(p){
 // A single, revisioned profile per player. Counters are derived from run deltas.
 export const initial=()=>({rev:0,active:0,kills:0,flowers:0,wins:0,medals:0,diamonds:0,tulipStage:1,redDiamonds:0,greenRubies:0,flowerOwned:7,deck:[0,1,2],
   flowerStages:flowers.tiers.map(()=>1),flowerLevels:flowers.tiers.map(t=>t===0?3:0),skinOwned:[1,1,1,0,0,0],activeSkins:Array(6).fill(0),tulipOwned:1,tulipActive:0,dewActive:4,tulipLevels:[0,0,0,0],
-  stamina:5,staminaAt:0,
+  stamina:5,staminaAt:0,daily:dailyState(),
   skillLab:Array(flowers.tiers.length*12).fill(0),extraCasts:flowers.tiers.slice(2).map((_,i)=>6+i*3),skillOwned:0,
   best:[0,0,0,0,0,0],slots:[{},{},{},{},{},{}],bugKills:[0,0,0,0,0],flowerPlanted:Array(11).fill(0),lab:Array(33).fill(0)})
 // lab/flowerStages remain the live loadout. Park an inactive skill's
@@ -96,8 +96,29 @@ export function refill(p,now=Math.floor(Date.now()/1000)){
   p.stamina=Math.min(capacity,p.stamina+ticks)
   p.staminaAt=p.stamina===capacity?0:p.staminaAt+ticks*interval
 }
+// Baku midnight. Only the server clock and accepted checkpoint deltas count.
+const dailyGoals=[1,3,25,5]
+function dailyState(previous){
+  const day=Math.floor((Date.now()/1000+14400)/86400)
+  if(previous?.day===day)return previous
+  const consecutive=previous?.day===day-1&&(previous.claimed&1)
+  return {day,step:consecutive?previous.step%7+1:1,claimed:0,progress:[1,0,0,0]}
+}
+export function claimDaily(p,body){
+  if(p.rev!==body.rev)throw Object.assign(Error(),{status:409})
+  normalizeProfile(p)
+  const {index,day}=body,d=p.daily
+  integer(index,dailyGoals.length-1)
+  if(day!==d.day)throw Object.assign(Error(),{status:409})
+  check(!(d.claimed&(1<<index))&&d.progress[index]>=dailyGoals[index])
+  d.claimed|=1<<index
+  p.diamonds+=index===0?d.step:1
+  p.rev++
+  return p
+}
 export function normalizeProfile(p){
   refill(p)
+  p.daily=dailyState(p.daily)
   if(!Number.isInteger(p.diamonds)||p.diamonds<0)p.diamonds=0
   if(!Number.isInteger(p.tulipStage)||p.tulipStage<1||p.tulipStage>3)p.tulipStage=1
   for(const key of ['redDiamonds','greenRubies'])if(!Number.isSafeInteger(p[key])||p[key]<0)p[key]=0
@@ -378,6 +399,12 @@ export function advance(profile,body,rules=defaults,costs=rules.cost,counts=rule
   if(won(s)&&!won(old)){profile.wins++;earned+=rules.blue[2]}
   earnPetals(profile,oldKills,oldWins,rules)
   if(earned>0)profile.diamonds+=earned
+  if(profile.battleRuns?.[s.map]&&old.version===1){
+    const progress=profile.daily.progress
+    const deltas=[0,s.planted-old.planted,s.kills-old.kills,cleared(s)-cleared(old)]
+    for(let i=1;i<dailyGoals.length;i++)
+      progress[i]=Math.min(dailyGoals[i],progress[i]+Math.max(0,deltas[i]))
+  }
   profile.best[s.map]=Math.max(profile.best[s.map],cleared(s))
   const unlocked=[profile.flowers>=1,profile.kills>=25,s.plants.some(p=>p.level===3),s.blooms>0,
     profile.best.some(v=>v>=5),profile.kills>=100,profile.wins>0,won(s)&&s.lives===15,

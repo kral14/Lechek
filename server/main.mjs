@@ -3,7 +3,7 @@ import {pathToFileURL} from 'node:url'
 import {pool,transaction,setup,addAchievements} from './database.mjs'
 import {createHash,randomBytes,scrypt,timingSafeEqual} from 'node:crypto'
 import {promisify} from 'node:util'
-import {initial,advance,changeEnergy,upgradeLab,normalizeProfile,changeCast,buyFlower,resetUpgrades} from './game.mjs'
+import {initial,advance,claimDaily,changeEnergy,upgradeLab,normalizeProfile,changeCast,buyFlower,resetUpgrades} from './game.mjs'
 
 import {authorizeBalance,readBalance,balanceEditor} from './balance.mjs'
 import {challenge,identity,redeem,desktopExchange} from './google.mjs'
@@ -167,7 +167,7 @@ async function api(req,res,path){
     if(admin)return json(res,await adminMail(req,path,body))
     if(['/api/google/challenge','/api/google/desktop','/api/google/login','/api/google/link'].includes(path))return google(req,res,path,body)
     if(path==='/api/register'||path==='/api/login')return auth(req,res,body,path==='/api/register')
-    if(!['/api/energy','/api/save','/api/reset-upgrades','/api/flower','/api/cast','/api/lab','/api/logout','/api/mail/list','/api/mail/read','/api/mail/claim'].includes(path))fail(405)
+    if(!['/api/daily','/api/energy','/api/save','/api/reset-upgrades','/api/flower','/api/cast','/api/lab','/api/logout','/api/mail/list','/api/mail/read','/api/mail/claim'].includes(path))fail(405)
   }else if(req.method!=='GET'||!['/api/me','/api/session','/api/achievements'].includes(path))fail(405)
   const native=req.headers['x-lechek']==='native'
   const token=native?req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1]:
@@ -204,13 +204,13 @@ async function api(req,res,path){
       return {name,serverTime:Math.floor(Date.now()/1000),profile:normalizeProfile(profile),iceLance:true,swarm:true,googleLinked:!!google_sub}
     }
     const previous=profile.medals||0
-    const update=path==='/api/energy'?changeEnergy:path==='/api/reset-upgrades'?resetUpgrades:path==='/api/save'?advance:path==='/api/cast'?changeCast:path==='/api/flower'?buyFlower:upgradeLab
+    const update=path==='/api/daily'?claimDaily:path==='/api/energy'?changeEnergy:path==='/api/reset-upgrades'?resetUpgrades:path==='/api/save'?advance:path==='/api/cast'?changeCast:path==='/api/flower'?buyFlower:upgradeLab
     let outcome
     const live=await readBalance(db)
     const revision=Number(req.headers['x-balance-revision']??0)
     if(!Number.isSafeInteger(revision)||revision<0||revision>live.revision)fail(422)
     // Saving gameplay must keep working during a publish. Purchases require the displayed prices.
-    if(update!==advance&&update!==resetUpgrades&&revision!==live.revision)fail(412)
+    if(update!==advance&&update!==claimDaily&&update!==resetUpgrades&&revision!==live.revision)fail(412)
     const played=update===advance&&revision!==live.revision?(await readBalance(db,revision)).settings:live.settings
     try{outcome=update(profile,body,live.settings,played.cost,played.count)}catch(e){fail(e.status||422)}
     const saved=await db.query(`UPDATE lechek.players SET profile=$1,changed=now()
