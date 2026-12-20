@@ -158,6 +158,13 @@ function validate(s,costs,previous){
       check(b.slow===Math.max(b.slow1,b.slow2,b.slow3))
     }
     if(b.moonUntil!==undefined)real(b.moonUntil,s.time+3.01)
+    // Older saves omit all three fields. A puncture lasts 3 seconds at 60 Hz.
+    if(b.bleedLeft!==undefined||b.bleedIn!==undefined||b.bleedPower!==undefined){
+      integer(b.bleedLeft,b.type===3?0:180)
+      const active=b.bleedLeft>0
+      integer(b.bleedIn,active?30:0,active?1:0)
+      integer(b.bleedPower,active?100000:0,active?1:0)
+    }
     if(b.vine!==undefined)real(b.vine,Math.min(b.slow,3))
     if(b.armor!==undefined)real(b.armor,100000)
     if(b.armorMax!==undefined)real(b.armorMax,100000)
@@ -316,7 +323,10 @@ export function resetUpgrades(profile,body){
       if(plant.type===4)plant.cactusTicks=0
       if(plant.type===5)plant.lilyCount=0
     }
-    for(const bug of slot?.bugs??[])if(bug.moonUntil!==undefined)bug.moonUntil=0
+    for(const bug of slot?.bugs??[]){
+      if(bug.moonUntil!==undefined)bug.moonUntil=0
+      if(bug.bleedLeft!==undefined)bug.bleedLeft=bug.bleedIn=bug.bleedPower=0
+    }
   }
   profile.rev++
   return profile
