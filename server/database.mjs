@@ -55,6 +55,10 @@ export async function setup(){
       CREATE TABLE IF NOT EXISTS lechek.google_challenges(
         hash text PRIMARY KEY, expires timestamptz NOT NULL);
       CREATE INDEX IF NOT EXISTS google_challenge_expiry ON lechek.google_challenges(expires);
+      ALTER TABLE lechek.google_challenges ADD COLUMN IF NOT EXISTS approved_sub text;
+      CREATE TABLE IF NOT EXISTS lechek.google_codes(
+        hash text PRIMARY KEY,subject text UNIQUE NOT NULL,expires timestamptz NOT NULL);
+      CREATE INDEX IF NOT EXISTS google_code_expiry ON lechek.google_codes(expires);
       CREATE TABLE IF NOT EXISTS lechek.sessions(
         hash text PRIMARY KEY, player bigint NOT NULL REFERENCES lechek.players ON DELETE CASCADE,
         expires timestamptz NOT NULL DEFAULT now()+interval '180 days');

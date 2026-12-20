@@ -6,7 +6,7 @@ import {promisify} from 'node:util'
 import {initial,advance,upgradeLab,normalizeProfile,changeCast,buyFlower,resetUpgrades} from './game.mjs'
 
 import {authorizeBalance,readBalance,balanceEditor} from './balance.mjs'
-import {challenge,identity,redeem} from './google.mjs'
+import {challenge,identity,redeem,issueCode,exchangeCode} from './google.mjs'
 import {adminMail,playerMail} from './mail.mjs'
 
 const secure=process.env.COOKIE_SECURE!=='false'
@@ -86,7 +86,21 @@ async function google(req,res,path,body){
       WHERE s.hash=$1 AND s.expires>now()`,[id])).rows[0]
     if(!owner)fail(401)
   }
-  if(path==='/api/google/challenge')return json(res,await challenge(pool,id))
+  if(path==='/api/google/challenge'){
+    if(body.code!==undefined){
+      if(!native||body.issue)fail(400)
+      limit('exchange:'+req.socket.remoteAddress,15)
+      return json(res,await exchangeCode(pool,body.code,id))
+    }
+    if(body.issue===true&&(!native||link))fail(400)
+    return json(res,await challenge(pool,body.issue===true?'issue':id))
+  }
+  if(path==='/api/google/code'){
+    if(!native)fail(403)
+    const phone=await identity(pool,body,'issue')
+    limit('issue:'+phone.subject,5)
+    return json(res,await transaction(db=>issueCode(db,phone)))
+  }
   const proof=await identity(pool,body,id)
   if(link){
     limit('link:'+owner.id,8)
@@ -132,6 +146,7 @@ async function api(req,res,path){
     res.setHeader('X-Lechek-Lily','1')
     res.setHeader('X-Lechek-Rose','1')
     res.setHeader('X-Lechek-Google','1')
+    res.setHeader('X-Lechek-Phone-Code','1')
     return json(res,{ok:true})
   }
   if(path==='/api/balance'&&req.method==='GET')return json(res,await readBalance(pool))
@@ -157,7 +172,7 @@ async function api(req,res,path){
     if(!body||typeof body!=='object')fail(400)
     if(editor)return json(res,await transaction(db=>balanceEditor(db,body)))
     if(admin)return json(res,await adminMail(req,path,body))
-    if(['/api/google/challenge','/api/google/login','/api/google/link'].includes(path))return google(req,res,path,body)
+    if(['/api/google/challenge','/api/google/login','/api/google/link','/api/google/code'].includes(path))return google(req,res,path,body)
     if(path==='/api/register'||path==='/api/login')return auth(req,res,body,path==='/api/register')
     if(!['/api/save','/api/reset-upgrades','/api/flower','/api/cast','/api/lab','/api/logout','/api/mail/list','/api/mail/read','/api/mail/claim'].includes(path))fail(405)
   }else if(req.method!=='GET'||!['/api/me','/api/session','/api/achievements'].includes(path))fail(405)

@@ -15,11 +15,39 @@ export async function challenge(pool,session=''){
   return {nonce,clientId:audience}
 }
 
+// Only a fresh phone sign-in can issue a code. No device session changes here.
+const alphabet='23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
+export async function issueCode(db,proof){
+  await redeem(db,proof)
+  const code=Array.from(randomBytes(12),n=>alphabet[n&31]).join('')
+  await db.query('DELETE FROM lechek.google_codes WHERE expires<=now()')
+  await db.query(`INSERT INTO lechek.google_codes(hash,subject,expires)
+    VALUES($1,$2,now()+interval '3 minutes')
+    ON CONFLICT(subject) DO UPDATE SET hash=excluded.hash,expires=excluded.expires`,
+    [fingerprint(code,'phone'),proof.subject])
+  return {code,seconds:180}
+}
+
+// Exchange once. Bind the short-lived proof to login or to the current linking session.
+export async function exchangeCode(pool,code,session){
+  if(typeof code!=='string'||!/^[2-9A-HJ-NP-Z]{12}$/.test(code))fail(400)
+  const nonce=randomBytes(32).toString('hex')
+  const q=await pool.query(`WITH used AS (
+    DELETE FROM lechek.google_codes WHERE hash=$1 AND expires>now() RETURNING subject
+  ) INSERT INTO lechek.google_challenges(hash,expires,approved_sub)
+    SELECT $2,now()+interval '3 minutes',subject FROM used`,
+    [fingerprint(code,'phone'),fingerprint(nonce,session)])
+  if(!q.rowCount)fail(401)
+  return {nonce,approved:true}
+}
+
 export async function identity(pool,body,session=''){
-  if(typeof body.idToken!=='string'||body.idToken.length>8192||typeof body.nonce!=='string'||!/^[a-f0-9]{64}$/.test(body.nonce))fail(400)
+  if(typeof body.nonce!=='string'||!/^[a-f0-9]{64}$/.test(body.nonce))fail(400)
   const key=fingerprint(body.nonce,session)
-  const valid=await pool.query('SELECT 1 FROM lechek.google_challenges WHERE hash=$1 AND expires>now()',[key])
+  const valid=await pool.query('SELECT approved_sub FROM lechek.google_challenges WHERE hash=$1 AND expires>now()',[key])
   if(!valid.rowCount)fail(401)
+  if(valid.rows[0].approved_sub)return {key,subject:valid.rows[0].approved_sub}
+  if(typeof body.idToken!=='string'||body.idToken.length>8192)fail(400)
   let claims
   try{
     const result=await jwtVerify(body.idToken,keys,{
