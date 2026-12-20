@@ -120,6 +120,10 @@ const blocked=[
 function check(condition){if(!condition)throw Object.assign(Error(),{status:422})}
 function integer(n,max,min=0){check(Number.isInteger(n)&&n>=min&&n<=max)}
 function real(n,max,min=0){check(Number.isFinite(n)&&n>=min&&n<=max)}
+// Offspring use 1201..1212 and never increment wave serial, kills or species rewards.
+const splitWaves=[4,8,13,17,21,24]
+const livingYoung=s=>s.bugs.reduce((n,b)=>n+(b.trait===2?1:0),0)
+const normalEscapes=s=>s.serial-s.kills-s.bugs.length+livingYoung(s)
 function validate(s,costs,previous){
   check(s && s.version===1)
   integer(s.map,5)
@@ -160,8 +164,26 @@ function validate(s,costs,previous){
   }
   check(reachable.has(start))
   check(s.playing||(!s.bugs.length&&!s.unspawned))
+  const born=s.youngBorn??0,escapedYoung=s.youngEscaped??0
+  integer(born,2*splitWaves.filter(w=>w<=s.wave).length)
+  integer(escapedYoung,born)
+  check(born%2===0&&born<=2*(s.bugKills?.[2]??0)&&escapedYoung<=15-s.lives)
+  const ids=new Set()
+  let parents=0,queens=0
   for(const b of s.bugs){
-    integer(b.id,1200,1);integer(b.type,4);integer(b.cell,134);integer(b.next,134)
+    const trait=b.trait??0
+    integer(trait,4)
+    if(b.awakened!==undefined)check(typeof b.awakened==='boolean')
+    if(b.awakened)check(trait>=3&&b.hp<=b.max*.5+.01)
+    if(trait===2){
+      integer(b.id,1200+born,1200+Math.max(1,born-1))
+      check(b.type===1&&splitWaves.includes(s.wave)&&!b.armor&&!b.armorTier)
+    }else integer(b.id,1200,1)
+    if(trait===1)check(b.type===2&&splitWaves.includes(s.wave)&&++parents===1)
+    if(trait>=3)check(b.type===4&&s.wave===(trait===3?10:20)&&++queens===1)
+    check(!ids.has(b.id))
+    ids.add(b.id)
+    integer(b.type,4);integer(b.cell,134);integer(b.next,134)
     if(b.type!==3)check(reachable.has(b.cell)&&reachable.has(b.next))
     // Dew can add 800 ms from its form and 9 x 100 ms from the lab to the 3 s base limit.
     const maxSlow=4.7
@@ -195,6 +217,24 @@ function validate(s,costs,previous){
     if(b.frozen!==undefined)real(b.frozen,1)
     if(b.freezeLock!==undefined)real(b.freezeLock,tulips.freezeCooldownMs/1000)
     real(b.pos.x,14);real(b.pos.y,8);real(b.dir.x,1.01,-1.01);real(b.dir.y,1.01,-1.01)
+  }
+  const young=livingYoung(s)
+  check(young<=2&&young+escapedYoung<=born&&!(young&&parents))
+  if(previous?.version){
+    const priorBorn=previous.youngBorn??0,priorEscaped=previous.youngEscaped??0
+    check(born>=priorBorn&&escapedYoung>=priorEscaped)
+    if(born>priorBorn){
+      const first=previous.playing?previous.wave:previous.wave+1
+      const eligible=splitWaves.filter(w=>w>=first&&w<=s.wave).length
+      check(born-priorBorn<=2*eligible)
+      check(born-priorBorn<=2*((s.bugKills?.[2]??0)-(previous.bugKills?.[2]??0)))
+    }
+    check(born-escapedYoung-young>=priorBorn-priorEscaped-livingYoung(previous))
+    for(const b of s.bugs){
+      if(b.trait===2&&b.id<=1200+priorBorn)
+        check(previous.bugs.some(old=>old.id===b.id&&old.trait===2))
+      if(b.trait>=3&&previous.bugs.some(old=>old.id===b.id&&old.awakened))check(b.awakened)
+    }
   }
   if(s.bugKills!==undefined){
     check(Array.isArray(s.bugKills)&&s.bugKills.length===5)
@@ -257,10 +297,10 @@ export function advance(profile,body,rules=defaults,costs=rules.cost,counts=rule
       if(!unfinished(old))check(s.wave===old.wave&&s.playing===old.playing&&s.lives===old.lives&&s.kills===old.kills)
       const expected=counts.slice(old.wave,s.wave).reduce((sum,n)=>sum+n,old.serial+old.unspawned)
       check(s.serial+s.unspawned===expected)
-      const escaped=s.serial-s.kills-s.bugs.length
+      const escaped=normalEscapes(s),offspring=s.youngEscaped??0
       // Multiple enemies can cross together on the last frame. Lives clamp to zero.
-      check(escaped>=old.serial-old.kills-old.bugs.length&&(s.lives===0||escaped<=15-s.lives))
-      check(escaped*5>=15-s.lives)
+      check(escaped>=normalEscapes(old)&&(s.lives===0||escaped+offspring<=15-s.lives))
+      check(escaped*5+offspring>=15-s.lives)
       for(const [key,count] of [['bugKills','kills'],['flowerPlanted','planted']]){
         check(Array.isArray(s[key]))
         let delta=0

@@ -48,7 +48,7 @@ async function openSession(db,player,token){
     ON CONFLICT(player) DO UPDATE SET hash=excluded.hash,expires=excluded.expires`,
     [hash(token),player,rememberSeconds])
   const {rows:[user]}=await db.query('SELECT name,profile,google_sub FROM lechek.players WHERE id=$1',[player])
-  return {name:user.name,serverTime:Math.floor(Date.now()/1000),profile:normalizeProfile(user.profile),googleLinked:!!user.google_sub,iceLance:true}
+  return {name:user.name,serverTime:Math.floor(Date.now()/1000),profile:normalizeProfile(user.profile),googleLinked:!!user.google_sub,iceLance:true,swarm:true}
 }
 async function auth(req,res,body,register){
   const name=String(body.name||'').trim().toLowerCase()
@@ -138,6 +138,7 @@ async function api(req,res,path){
     res.setHeader('X-Lechek-Lily','1')
     res.setHeader('X-Lechek-Rose','1')
     res.setHeader('X-Lechek-Energy','1')
+    res.setHeader('X-Lechek-Swarm','1')
     res.setHeader('X-Lechek-Google','2')
     return json(res,{ok:true})
   }
@@ -200,7 +201,7 @@ async function api(req,res,path){
     if(path.startsWith('/api/mail/'))return playerMail(db,player,path,body,profile)
     if(path==='/api/me'){
       await db.query("UPDATE lechek.sessions SET expires=now()+$2*interval '1 second' WHERE hash=$1",[id,rememberSeconds])
-      return {name,serverTime:Math.floor(Date.now()/1000),profile:normalizeProfile(profile),iceLance:true,googleLinked:!!google_sub}
+      return {name,serverTime:Math.floor(Date.now()/1000),profile:normalizeProfile(profile),iceLance:true,swarm:true,googleLinked:!!google_sub}
     }
     const previous=profile.medals||0
     const update=path==='/api/energy'?changeEnergy:path==='/api/reset-upgrades'?resetUpgrades:path==='/api/save'?advance:path==='/api/cast'?changeCast:path==='/api/flower'?buyFlower:upgradeLab
@@ -217,7 +218,7 @@ async function api(req,res,path){
     if(!saved.rowCount)fail(409)
     const added=profile.medals&~previous
     if(added)await addAchievements(db,player,added)
-    return path==='/api/lab'?{name,...outcome}:{name,profile,serverTime:Math.floor(Date.now()/1000)}
+    return path==='/api/lab'?{name,...outcome}:{name,profile,swarm:true,serverTime:Math.floor(Date.now()/1000)}
   })
   if(path==='/api/me'&&!native)cookie(res,token)
   return json(res,result)
