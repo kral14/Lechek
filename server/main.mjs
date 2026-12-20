@@ -6,6 +6,7 @@ import {promisify} from 'node:util'
 import {initial,advance,upgradeLab,normalizeProfile,changeCast,buyFlower,resetUpgrades} from './game.mjs'
 
 import {authorizeBalance,readBalance,balanceEditor} from './balance.mjs'
+import {challenge,identity,redeem} from './google.mjs'
 import {adminMail,playerMail} from './mail.mjs'
 
 const secure=process.env.COOKIE_SECURE!=='false'
@@ -29,40 +30,100 @@ function limit(key,max){
   if(!entry||entry.until<=Date.now())attempts.set(key,entry={count:0,until:Date.now()+60000})
   if(++entry.count>max)fail(429)
 }
-async function auth(req,res,body,register){
-  const name=String(body.name||'').trim().toLowerCase()
-  const key=body.password
-  if(!/^[a-z0-9_]{3,24}$/.test(name)||typeof key!=='string'||key.length<8||key.length>128)fail(400)
-  limit('ip:'+req.socket.remoteAddress,45);limit('user:'+name,10)
+async function verifyPassword(key,existing){
+  if(typeof key!=='string'||key.length<8||key.length>128)fail(400)
   if(running>=3)fail(429)
   ++running
   try{
-    // Never hold a database connection or a session lock during password hashing.
-    const existing=register?null:(await pool.query('SELECT id,salt,digest FROM lechek.players WHERE name=$1',[name])).rows[0]
     const salt=existing?.salt||randomBytes(16).toString('hex')
     const digest=await derive(key,salt)
-    if(!register&&(!existing||!timingSafeEqual(digest,Buffer.from(existing.digest,'hex'))))fail(401)
-    const token=randomBytes(32).toString('hex')
-    const profile=await transaction(async db=>{
-      let player=existing?.id
-      if(register){
-        const q=await db.query('INSERT INTO lechek.players(name,salt,digest,profile) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING id',
-          [name,salt,digest.toString('hex'),initial()])
-        if(!q.rowCount)fail(409)
-        player=q.rows[0].id
-      }
-      // The unique player key serializes logins with other logins and in-flight saves.
-      await db.query(`INSERT INTO lechek.sessions(hash,player,expires)
-        VALUES ($1,$2,now()+$3*interval '1 second')
-        ON CONFLICT(player) DO UPDATE SET hash=excluded.hash,expires=excluded.expires`,
-        [hash(token),player,rememberSeconds])
-      const current=await db.query('SELECT profile FROM lechek.players WHERE id=$1',[player])
-      return normalizeProfile(current.rows[0].profile)
-    })
-    const native=req.headers['x-lechek']==='native'
-    if(!native)cookie(res,token)
-    json(res,{name,profile,iceLance:true,...(native?{token}:{})})
+    if(existing&&!timingSafeEqual(digest,Buffer.from(existing.digest,'hex')))fail(401)
+    return [salt,digest.toString('hex')]
   }finally{--running}
+}
+async function openSession(db,player,token){
+  // Serialize all sign-ins with other logins and in-flight saves.
+  await db.query(`INSERT INTO lechek.sessions(hash,player,expires)
+    VALUES ($1,$2,now()+$3*interval '1 second')
+    ON CONFLICT(player) DO UPDATE SET hash=excluded.hash,expires=excluded.expires`,
+    [hash(token),player,rememberSeconds])
+  const {rows:[user]}=await db.query('SELECT name,profile,google_sub FROM lechek.players WHERE id=$1',[player])
+  return {name:user.name,profile:normalizeProfile(user.profile),googleLinked:!!user.google_sub,iceLance:true}
+}
+async function auth(req,res,body,register){
+  const name=String(body.name||'').trim().toLowerCase()
+  if(!/^[a-z0-9_]{3,24}$/.test(name))fail(400)
+  limit('ip:'+req.socket.remoteAddress,45);limit('user:'+name,10)
+  const existing=register?null:(await pool.query('SELECT id,salt,digest FROM lechek.players WHERE name=$1',[name])).rows[0]
+  const [salt,digest]=await verifyPassword(body.password,existing)
+  if(!register&&!existing)fail(401)
+  const token=randomBytes(32).toString('hex')
+  const result=await transaction(async db=>{
+    let player=existing?.id
+    if(register){
+      const q=await db.query('INSERT INTO lechek.players(name,salt,digest,profile) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING id',
+        [name,salt,digest,initial()])
+      if(!q.rowCount)fail(409)
+      player=q.rows[0].id
+    }
+    return openSession(db,player,token)
+  })
+  const native=req.headers['x-lechek']==='native'
+  if(!native)cookie(res,token)
+  json(res,{...result,...(native?{token}:{})})
+}
+async function google(req,res,path,body){
+  limit('google:'+req.socket.remoteAddress,60)
+  const native=req.headers['x-lechek']==='native'
+  const link=path==='/api/google/link'||(path==='/api/google/challenge'&&body.link===true)
+  let id='',owner
+  if(link){
+    const token=native?req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1]:
+      req.headers.cookie?.match(/(?:^|;\s*)garden=([a-f0-9]{64})(?:;|$)/)?.[1]
+    if(!token)fail(401)
+    id=hash(token)
+    owner=(await pool.query(`SELECT p.id,p.salt,p.digest FROM lechek.sessions s JOIN lechek.players p ON p.id=s.player
+      WHERE s.hash=$1 AND s.expires>now()`,[id])).rows[0]
+    if(!owner)fail(401)
+  }
+  if(path==='/api/google/challenge')return json(res,await challenge(pool,id))
+  const proof=await identity(pool,body,id)
+  if(link){
+    limit('link:'+owner.id,8)
+    await verifyPassword(body.password,owner)
+    try{
+      await transaction(async db=>{
+        await redeem(db,proof)
+        const live=await db.query('SELECT 1 FROM lechek.sessions WHERE hash=$1 AND player=$2 AND expires>now() FOR UPDATE',[id,owner.id])
+        if(!live.rowCount)fail(401)
+        const q=await db.query('UPDATE lechek.players SET google_sub=$1 WHERE id=$2 AND google_sub IS NULL',[proof.subject,owner.id])
+        if(!q.rowCount)fail(409)
+      })
+    }catch(e){if(e.code==='23505')fail(409);throw e}
+    return json(res,{googleLinked:true})
+  }
+  const token=randomBytes(32).toString('hex')
+  const result=await transaction(async db=>{
+    const known=(await db.query('SELECT id FROM lechek.players WHERE google_sub=$1',[proof.subject])).rows[0]
+    // A first login only opens the name picker. Keep this proof usable for registration.
+    if(!known&&!body.name)return {needsName:true}
+    await redeem(db,proof)
+    let player=known?.id
+    if(!player){
+      const name=String(body.name).trim().toLowerCase()
+      if(!/^[a-z0-9_]{3,24}$/.test(name))fail(400)
+      // Google-only profiles have no password. Random bytes cannot be used as a login password.
+      const q=await db.query(`INSERT INTO lechek.players(name,salt,digest,profile,google_sub)
+        VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING id`,
+        [name,randomBytes(16).toString('hex'),randomBytes(64).toString('hex'),initial(),proof.subject])
+      if(!q.rowCount)fail(409)
+      player=q.rows[0].id
+    }
+    return openSession(db,player,token)
+  })
+  if(result.needsName)return json(res,result)
+  if(!native)cookie(res,token)
+  return json(res,{...result,...(native?{token}:{})})
 }
 async function api(req,res,path){
   if(path==='/api/health'&&req.method==='GET'){
@@ -70,6 +131,7 @@ async function api(req,res,path){
     res.setHeader('X-Lechek-Skill-Lab','1')
     res.setHeader('X-Lechek-Lily','1')
     res.setHeader('X-Lechek-Rose','1')
+    res.setHeader('X-Lechek-Google','1')
     return json(res,{ok:true})
   }
   if(path==='/api/balance'&&req.method==='GET')return json(res,await readBalance(pool))
@@ -95,6 +157,7 @@ async function api(req,res,path){
     if(!body||typeof body!=='object')fail(400)
     if(editor)return json(res,await transaction(db=>balanceEditor(db,body)))
     if(admin)return json(res,await adminMail(req,path,body))
+    if(['/api/google/challenge','/api/google/login','/api/google/link'].includes(path))return google(req,res,path,body)
     if(path==='/api/register'||path==='/api/login')return auth(req,res,body,path==='/api/register')
     if(!['/api/save','/api/reset-upgrades','/api/flower','/api/cast','/api/lab','/api/logout','/api/mail/list','/api/mail/read','/api/mail/claim'].includes(path))fail(405)
   }else if(req.method!=='GET'||!['/api/me','/api/session','/api/achievements'].includes(path))fail(405)
@@ -126,11 +189,11 @@ async function api(req,res,path){
     const session=await db.query('SELECT player FROM lechek.sessions WHERE hash=$1 AND expires>now() FOR UPDATE',[id])
     if(!session.rowCount)fail(401)
     const player=session.rows[0].player
-    const {name,profile}=(await db.query('SELECT name,profile FROM lechek.players WHERE id=$1',[player])).rows[0]
+    const {name,profile,google_sub}=(await db.query('SELECT name,profile,google_sub FROM lechek.players WHERE id=$1',[player])).rows[0]
     if(path.startsWith('/api/mail/'))return playerMail(db,player,path,body,profile)
     if(path==='/api/me'){
       await db.query("UPDATE lechek.sessions SET expires=now()+$2*interval '1 second' WHERE hash=$1",[id,rememberSeconds])
-      return {name,profile:normalizeProfile(profile),iceLance:true}
+      return {name,profile:normalizeProfile(profile),iceLance:true,googleLinked:!!google_sub}
     }
     const previous=profile.medals||0
     const update=path==='/api/reset-upgrades'?resetUpgrades:path==='/api/save'?advance:path==='/api/cast'?changeCast:path==='/api/flower'?buyFlower:upgradeLab

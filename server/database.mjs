@@ -49,6 +49,12 @@ export async function setup(){
         id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
         name varchar(24) UNIQUE NOT NULL, salt text NOT NULL, digest text NOT NULL,
         profile jsonb NOT NULL, changed timestamptz DEFAULT now());
+      ALTER TABLE lechek.players ADD COLUMN IF NOT EXISTS google_sub text;
+      CREATE UNIQUE INDEX IF NOT EXISTS players_google_sub ON lechek.players(google_sub)
+        WHERE google_sub IS NOT NULL;
+      CREATE TABLE IF NOT EXISTS lechek.google_challenges(
+        hash text PRIMARY KEY, expires timestamptz NOT NULL);
+      CREATE INDEX IF NOT EXISTS google_challenge_expiry ON lechek.google_challenges(expires);
       CREATE TABLE IF NOT EXISTS lechek.sessions(
         hash text PRIMARY KEY, player bigint NOT NULL REFERENCES lechek.players ON DELETE CASCADE,
         expires timestamptz NOT NULL DEFAULT now()+interval '180 days');
