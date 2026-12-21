@@ -10,7 +10,7 @@ function normalizeDeck(p){
   p.deck=deck
 }
 // A single, revisioned profile per player. Counters are derived from run deltas.
-export const initial=()=>({rev:0,active:0,kills:0,flowers:0,wins:0,medals:0,diamonds:0,tulipStage:1,redDiamonds:0,greenRubies:0,iceQueen:false,flowerOwned:7,deck:[0,1,2],
+export const initial=()=>({rev:0,active:0,kills:0,flowers:0,wins:0,medals:0,diamonds:0,tulipStage:1,redDiamonds:0,greenRubies:0,iceQueen:false,spreadOwned:0,spreadActive:0,flowerOwned:7,deck:[0,1,2],
   flowerStages:flowers.tiers.map(()=>1),flowerLevels:flowers.tiers.map(t=>t===0?3:0),skinOwned:[1,1,1,0,0,0,0,0,0,0],activeSkins:Array(10).fill(0),tulipOwned:1,tulipActive:0,dewActive:4,tulipLevels:[0,0,0,0],
   stamina:5,staminaAt:0,daily:dailyState(),
   skillLab:Array(flowers.tiers.length*12).fill(0),extraCasts:flowers.tiers.slice(2).map((_,i)=>6+i*3),skillOwned:0,
@@ -117,6 +117,7 @@ export function claimDaily(p,body){
   p.rev++
   return p
 }
+const spreadMask=(1<<5)|(1<<7)|(1<<9)
 export function normalizeProfile(p){
   p.iceQueen=p.iceQueen===true
   refill(p)
@@ -128,6 +129,8 @@ export function normalizeProfile(p){
   if(!Array.isArray(p.slots))p.slots=[{},{},{},{},{},{}]
   while(p.slots.length<6)p.slots.push({})
   p.flowerOwned=((p.flowerOwned|0)&((1<<flowers.tiers.length)-1))|7
+  p.spreadOwned=(p.spreadOwned|0)&spreadMask&p.flowerOwned
+  p.spreadActive=(p.spreadActive|0)&p.spreadOwned
   // Keep the original tulip field readable by existing clients. Legacy
   // stat purchases carry forward, but never grant a paid form by themselves.
   p.flowerStages=flowers.tiers.map((_,i)=>{
@@ -465,6 +468,22 @@ export function buyFlower(profile,body,rules=defaults){
   if(profile.rev!==body.rev)throw Object.assign(Error(),{status:409})
   normalizeProfile(profile)
   integer(body.type,flowers.tiers.length-1)
+  if(['spread','enableSpread','disableSpread'].includes(body.op)){
+    const bit=1<<body.type
+    check((spreadMask&bit)!==0&&owns(profile,body.type))
+    if(body.op==='spread'){
+      check(!(profile.spreadOwned&bit)&&body.price===5&&profile.greenRubies>=5)
+      profile.greenRubies-=5
+      profile.spreadOwned|=bit
+    }else{
+      check((profile.spreadOwned&bit)!==0&&body.price===0)
+      check(Boolean(profile.spreadActive&bit)===(body.op==='disableSpread'))
+    }
+    if(body.op==='disableSpread')profile.spreadActive&=~bit
+    else profile.spreadActive|=bit
+    profile.rev++
+    return profile
+  }
   if(body.op==='iceQueen'){
     check(body.type===5&&owns(profile,1)&&owns(profile,5)&&!profile.iceQueen)
     check(body.price===10&&profile.greenRubies>=10)
@@ -504,7 +523,7 @@ export function resetUpgrades(profile,body){
   check(body.confirm===true)
   // Only collection and lab fields are reset. Ignore all client-supplied balances.
   const starter=initial()
-  for(const field of ['iceQueen','lab','tulipStage','flowerStages','flowerOwned','flowerLevels','deck',
+  for(const field of ['iceQueen','spreadOwned','spreadActive','lab','tulipStage','flowerStages','flowerOwned','flowerLevels','deck',
                       'tulipActive','dewActive','tulipOwned','tulipLevels','skillLab','extraCasts','skillOwned','skinOwned','activeSkins']){
     profile[field]=starter[field]
   }
