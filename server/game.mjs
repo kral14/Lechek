@@ -11,24 +11,25 @@ function normalizeDeck(p){
 }
 // A single, revisioned profile per player. Counters are derived from run deltas.
 export const initial=()=>({rev:0,active:0,kills:0,flowers:0,wins:0,medals:0,diamonds:0,tulipStage:1,redDiamonds:0,greenRubies:0,iceQueen:false,flowerOwned:7,deck:[0,1,2],
-  flowerStages:flowers.tiers.map(()=>1),flowerLevels:flowers.tiers.map(t=>t===0?3:0),skinOwned:[1,1,1,0,0,0],activeSkins:Array(6).fill(0),tulipOwned:1,tulipActive:0,dewActive:4,tulipLevels:[0,0,0,0],
+  flowerStages:flowers.tiers.map(()=>1),flowerLevels:flowers.tiers.map(t=>t===0?3:0),skinOwned:[1,1,1,0,0,0,0,0,0,0],activeSkins:Array(10).fill(0),tulipOwned:1,tulipActive:0,dewActive:4,tulipLevels:[0,0,0,0],
   stamina:5,staminaAt:0,daily:dailyState(),
   skillLab:Array(flowers.tiers.length*12).fill(0),extraCasts:flowers.tiers.slice(2).map((_,i)=>6+i*3),skillOwned:0,
   best:[0,0,0,0,0,0],slots:[{},{},{},{},{},{}],bugKills:[0,0,0,0,0],flowerPlanted:Array(11).fill(0),lab:Array(33).fill(0)})
 // lab/flowerStages remain the live loadout. Park an inactive skill's
 // [form, damage or duration, rate, range] by its stable card ID.
 const legacyFormCards=[10,11,13,14]
-const paidCards=[5,7,8,...legacyFormCards,16,17]
+const paidCards=[5,7,8,...legacyFormCards,16,17,28,29]
 // Card 32 is beyond the range of JavaScript bitwise operators.
 const hasCard=(mask,id)=>Math.floor(mask/2**id)%2===1
 function ownsCard(p,id){
   return owns(p,Math.floor(id/3))&&(!paidCards.includes(id)||hasCard(p.skillOwned,id))
 }
 const skinPrices=[0,20,20]
-const skillSets=[[0,1,3],[4,2,5],[6,7,8],[9,10,11],[12,13,14],[15,16,17]]
+const skillSets=[[0,1,3],[4,2,5],[6,7,8],[9,10,11],[12,13,14],[15,16,17],null,null,null,[27,28,29]]
 function normalizeSkins(p,legacy){
   p.skinOwned=skillSets.map((cards,t)=>{
-    if(!owns(p,t))return 0
+    if(!cards||!owns(p,t))return 0
+    if(legacy&&t===9)return 1
     if(!legacy)return ((p.skinOwned[t]|0)&7)|1
     // Migrate the highest unlocked look, including inactive skill progress, only once.
     const stage=Math.min(3,Math.max(p.flowerStages[t],...cards.map(id=>p.skillLab[id*4])))
@@ -441,7 +442,7 @@ export function upgradeLab(profile,body,rules=defaults){
   // Legacy clients only know the first lab and cannot request evolution.
   const stage=body.stage===undefined&&stat<3?1:body.stage
   check(stage===profile.flowerStages[type])
-  if(type<6&&body.skill!==undefined)check(body.skill===activeSkill(profile,type,body.skill))
+  if(skillSets[type]&&body.skill!==undefined)check(body.skill===activeSkill(profile,type,body.skill))
   let level
   if(stat<3){
     check(profile.diamonds>=rules.labPrice[0]&&profile.lab[offset+stat]<3*stage)
@@ -475,7 +476,7 @@ export function buyFlower(profile,body,rules=defaults){
   if(body.op==='skin'||body.op==='equipSkin'){
     const t=body.type
     integer(body.level,3,1)
-    check(t<skillSets.length&&owns(profile,t))
+    check(skillSets[t]&&owns(profile,t))
     const index=body.level-1, bit=1<<index, known=(profile.skinOwned[t]&bit)!==0
     const price=known?0:skinPrices[index]
     check(known?body.op==='equipSkin'&&profile.activeSkins[t]!==index:body.op==='skin')
@@ -492,7 +493,7 @@ export function buyFlower(profile,body,rules=defaults){
   profile.diamonds-=price
   profile.flowerOwned|=1<<body.type
   profile.flowerLevels[body.type]=3
-  if(body.type<skillSets.length)profile.skinOwned[body.type]=1
+  if(skillSets[body.type])profile.skinOwned[body.type]=1
   normalizeDeck(profile)
   profile.rev++
   return profile
@@ -536,7 +537,8 @@ export function changeCast(profile,body,rules=defaults){
   normalizeProfile(profile)
   if(!body.effectId){
     const {type,skill,op,price}=body
-    integer(type,5,2)
+    integer(type,skillSets.length-1,2)
+    check(skillSets[type])
     integer(skill,type*3+2,type*3)
     check(owns(profile,type))
     const known=ownsCard(profile,skill)
