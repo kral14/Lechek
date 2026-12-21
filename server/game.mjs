@@ -214,6 +214,18 @@ function validate(s,costs,previous){
   integer(born,2*splitWaves.filter(w=>w<=s.wave).length)
   integer(escapedYoung,born)
   check(born%2===0&&born<=2*(s.bugKills?.[2]??0)&&escapedYoung<=15-s.lives)
+  // Optional display-only totals, never a source of currency or progress.
+  if(s.partialReport!==undefined)check(typeof s.partialReport==='boolean')
+  let credited=0
+  if(s.results!==undefined){
+    check(Array.isArray(s.results)&&s.results.length===flowers.tiers.length)
+    for(const row of s.results){
+      check(row&&typeof row==='object')
+      for(const key of ['damage','armor','slow','support'])real(row[key],1e12)
+      integer(row.kills,1212)
+      credited+=row.kills
+    }
+  }
   const ids=new Set()
   let parents=0,queens=0
   for(const b of s.bugs){
@@ -233,6 +245,10 @@ function validate(s,costs,previous){
     if(b.type!==3)check(reachable.has(b.cell)&&reachable.has(b.next))
     // Dew can add 800 ms from its form and 9 x 100 ms from the lab to the 3 s base limit.
     const maxSlow=4.7
+    if(b.slowSources!==undefined){
+      integer(b.slowSources,4095)
+      for(const bits of [0,4,8])check([0,1,5,8,9].includes((b.slowSources>>bits)&15))
+    }
     real(b.hp,100000);real(b.max,100000,1);real(b.slow,maxSlow);real(b.flash,1)
     if(b.slow1!==undefined||b.slow2!==undefined||b.slow3!==undefined){
       for(const left of [b.slow1,b.slow2,b.slow3])real(left,maxSlow)
@@ -274,6 +290,7 @@ function validate(s,costs,previous){
     real(b.pos.x,14);real(b.pos.y,8);real(b.dir.x,1.01,-1.01);real(b.dir.y,1.01,-1.01)
   }
   const young=livingYoung(s)
+  check(credited<=s.kills+born-escapedYoung-young)
   check(young<=2&&young+escapedYoung<=born&&!(young&&parents))
   if(previous?.version){
     const priorBorn=previous.youngBorn??0,priorEscaped=previous.youngEscaped??0
