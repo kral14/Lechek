@@ -245,7 +245,7 @@ function validate(s,costs,previous){
       if(b.deepWound)check(b.type!==3&&b.bleedLeft===180)
     }
     if(b.bleedLeft!==undefined||b.bleedIn!==undefined||b.bleedPower!==undefined){
-      integer(b.bleedLeft,b.type===3?0:180)
+      integer(b.bleedLeft,b.type===3?0:360)
       const active=b.bleedLeft>0
       integer(b.bleedIn,active?30:0,active?1:0)
       integer(b.bleedPower,active?100000:0,active?1:0)
@@ -260,6 +260,13 @@ function validate(s,costs,previous){
     if(b.armorMax!==undefined)real(b.armorMax,100000)
     if(b.armorTier!==undefined)integer(b.armorTier,3)
     if(b.pendingFreeze!==undefined)real(b.pendingFreeze,.451)
+    if(b.bogHold!==undefined||b.bogCooldown!==undefined){
+      const duration=b.type===4?30:60
+      integer(b.bogCooldown,b.type===3?0:300)
+      integer(b.bogHold,b.type===3?0:duration)
+      // Selling a plant releases its victim without erasing the cooldown.
+      if(b.bogHold)check(b.bogCooldown===300-duration+b.bogHold)
+    }
     if(b.iceStay!==undefined)integer(b.iceStay,b.type===3?0:119,b.type===3?0:-1)
     if(b.icePower!==undefined)integer(b.icePower,b.type!==3&&b.frozen>0?100000:0)
     if(b.frozen!==undefined)real(b.frozen,b.icePower?2:1)
@@ -537,6 +544,7 @@ export function resetUpgrades(profile,body){
     }
     for(const bug of slot?.bugs??[]){
       if(bug.icePower)bug.frozen=0
+      if(bug.bogHold!==undefined)bug.bogHold=bug.bogCooldown=0
       if(bug.iceStay!==undefined)bug.iceStay=0
       if(bug.icePower!==undefined)bug.icePower=0
       if(bug.moonUntil!==undefined)bug.moonUntil=0
