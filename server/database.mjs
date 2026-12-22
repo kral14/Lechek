@@ -67,12 +67,15 @@ export async function setup(){
       CREATE INDEX IF NOT EXISTS sessions_expiry ON lechek.sessions(expires);
       CREATE TABLE IF NOT EXISTS lechek.replaced_sessions(
         hash text PRIMARY KEY, expires timestamptz NOT NULL);
+      ALTER TABLE lechek.sessions ADD COLUMN IF NOT EXISTS retry_hash text;
+      ALTER TABLE lechek.replaced_sessions ADD COLUMN IF NOT EXISTS retry_hash text,
+        ADD COLUMN IF NOT EXISTS player bigint REFERENCES lechek.players ON DELETE CASCADE;
       CREATE INDEX IF NOT EXISTS replaced_expiry ON lechek.replaced_sessions(expires);
       CREATE OR REPLACE FUNCTION lechek.remember_replacement() RETURNS trigger
       LANGUAGE plpgsql AS $$
       BEGIN
         IF OLD.hash <> NEW.hash AND OLD.expires > now() THEN
-          INSERT INTO lechek.replaced_sessions(hash,expires) VALUES(OLD.hash,OLD.expires)
+          INSERT INTO lechek.replaced_sessions(hash,expires,retry_hash,player) VALUES(OLD.hash,OLD.expires,OLD.retry_hash,OLD.player)
             ON CONFLICT DO NOTHING;
         END IF;
         RETURN NEW;

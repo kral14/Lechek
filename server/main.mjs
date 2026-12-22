@@ -47,14 +47,15 @@ async function verifyPassword(key,existing){
     return [salt,digest.toString('hex')]
   }finally{--running}
 }
-async function openSession(db,player,token){
+async function openSession(db,player,token,native){
+  const retryKey=native?randomBytes(32).toString('hex'):null
   // Serialize all sign-ins with other logins and in-flight saves.
-  await db.query(`INSERT INTO lechek.sessions(hash,player,expires)
-    VALUES ($1,$2,now()+$3*interval '1 second')
-    ON CONFLICT(player) DO UPDATE SET hash=excluded.hash,expires=excluded.expires`,
-    [hash(token),player,rememberSeconds])
+  await db.query(`INSERT INTO lechek.sessions(hash,player,expires,retry_hash)
+    VALUES ($1,$2,now()+$3*interval '1 second',$4)
+    ON CONFLICT(player) DO UPDATE SET hash=excluded.hash,expires=excluded.expires,retry_hash=excluded.retry_hash`,
+    [hash(token),player,rememberSeconds,retryKey&&hash(retryKey)])
   const {rows:[user]}=await db.query('SELECT name,profile,google_sub FROM lechek.players WHERE id=$1',[player])
-  return {name:user.name,serverTime:Math.floor(Date.now()/1000),profile:normalizeProfile(user.profile),googleLinked:!!user.google_sub,iceLance:true,swarm:true}
+  return {retryKey,name:user.name,serverTime:Math.floor(Date.now()/1000),profile:normalizeProfile(user.profile),googleLinked:!!user.google_sub,iceLance:true,swarm:true}
 }
 async function auth(req,res,body,register){
   const name=String(body.name||'').trim().toLowerCase()
@@ -72,7 +73,7 @@ async function auth(req,res,body,register){
       if(!q.rowCount)fail(409)
       player=q.rows[0].id
     }
-    return openSession(db,player,token)
+    return openSession(db,player,token,req.headers['x-lechek']==='native')
   })
   const native=req.headers['x-lechek']==='native'
   if(!native)cookie(res,token)
@@ -131,7 +132,7 @@ async function google(req,res,path,body){
       if(!q.rowCount)fail(409)
       player=q.rows[0].id
     }
-    return openSession(db,player,token)
+    return openSession(db,player,token,req.headers['x-lechek']==='native')
   })
   if(result.needsName)return json(res,result)
   if(!native)cookie(res,token)
@@ -216,6 +217,21 @@ async function api(req,res,path){
     if(editor)return json(res,await transaction(db=>balanceEditor(db,body)))
     if(admin)return json(res,await adminMail(req,path,body))
     if(['/api/google/challenge','/api/google/desktop','/api/google/login','/api/google/link'].includes(path))return google(req,res,path,body)
+    if(path==='/api/session/retry'){
+      if(req.headers['x-lechek']!=='native')fail(403)
+      limit('retry:'+req.socket.remoteAddress,30)
+      if(!/^[a-f0-9]{64}$/.test(body.retryKey??'')||typeof body.retryKey!=='string')fail(401)
+      const old=req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1]
+      if(!old)fail(401)
+      const token=randomBytes(32).toString('hex')
+      const result=await transaction(async db=>{
+        const q=await db.query(`DELETE FROM lechek.replaced_sessions
+          WHERE hash=$1 AND retry_hash=$2 AND expires>now() RETURNING player`,[hash(old),hash(body.retryKey)])
+        if(!q.rowCount)fail(401)
+        return openSession(db,q.rows[0].player,token,true)
+      })
+      return json(res,{...result,token})
+    }
     if(path==='/api/register'||path==='/api/login')return auth(req,res,body,path==='/api/register')
     if(!['/api/daily','/api/energy','/api/save','/api/reset-upgrades','/api/flower','/api/cast','/api/lab','/api/logout','/api/mail/list','/api/mail/read','/api/mail/claim'].includes(path))fail(405)
   }else if(req.method!=='GET'||!['/api/me','/api/session','/api/achievements'].includes(path))fail(405)
@@ -225,7 +241,10 @@ async function api(req,res,path){
   if(!token)fail(401)
   const id=hash(token)
   if(path==='/api/logout'){
-    await pool.query('DELETE FROM lechek.sessions WHERE hash=$1',[id])
+    await transaction(async db=>{
+      await db.query('DELETE FROM lechek.sessions WHERE hash=$1',[id])
+      await db.query('DELETE FROM lechek.replaced_sessions WHERE hash=$1',[id])
+    })
     if(!native)cookie(res,'')
     return json(res,{ok:true})
   }
@@ -250,8 +269,9 @@ async function api(req,res,path){
     const {name,profile,google_sub}=(await db.query('SELECT name,profile,google_sub FROM lechek.players WHERE id=$1',[player])).rows[0]
     if(path.startsWith('/api/mail/'))return playerMail(db,player,path,body,profile)
     if(path==='/api/me'){
-      await db.query("UPDATE lechek.sessions SET expires=now()+$2*interval '1 second' WHERE hash=$1",[id,rememberSeconds])
-      return {name,serverTime:Math.floor(Date.now()/1000),profile:normalizeProfile(profile),iceLance:true,swarm:true,googleLinked:!!google_sub}
+      const retryKey=native?randomBytes(32).toString('hex'):null
+      await db.query("UPDATE lechek.sessions SET expires=now()+$2*interval '1 second',retry_hash=$3 WHERE hash=$1",[id,rememberSeconds,retryKey&&hash(retryKey)])
+      return {retryKey,name,serverTime:Math.floor(Date.now()/1000),profile:normalizeProfile(profile),iceLance:true,swarm:true,googleLinked:!!google_sub}
     }
     const previous=profile.medals||0
     const update=path==='/api/daily'?claimDaily:path==='/api/energy'?changeEnergy:path==='/api/reset-upgrades'?resetUpgrades:path==='/api/save'?advance:path==='/api/cast'?changeCast:path==='/api/flower'?buyFlower:upgradeLab
