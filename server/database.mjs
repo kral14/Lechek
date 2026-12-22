@@ -65,6 +65,21 @@ export async function setup(){
         hash text PRIMARY KEY, player bigint NOT NULL REFERENCES lechek.players ON DELETE CASCADE,
         expires timestamptz NOT NULL DEFAULT now()+interval '180 days');
       CREATE INDEX IF NOT EXISTS sessions_expiry ON lechek.sessions(expires);
+      CREATE TABLE IF NOT EXISTS lechek.replaced_sessions(
+        hash text PRIMARY KEY, expires timestamptz NOT NULL);
+      CREATE INDEX IF NOT EXISTS replaced_expiry ON lechek.replaced_sessions(expires);
+      CREATE OR REPLACE FUNCTION lechek.remember_replacement() RETURNS trigger
+      LANGUAGE plpgsql AS $$
+      BEGIN
+        IF OLD.hash <> NEW.hash AND OLD.expires > now() THEN
+          INSERT INTO lechek.replaced_sessions(hash,expires) VALUES(OLD.hash,OLD.expires)
+            ON CONFLICT DO NOTHING;
+        END IF;
+        RETURN NEW;
+      END $$;
+      CREATE OR REPLACE TRIGGER remember_replacement AFTER UPDATE OF hash ON lechek.sessions
+        FOR EACH ROW EXECUTE FUNCTION lechek.remember_replacement();
+      DELETE FROM lechek.replaced_sessions WHERE expires<=now();
       CREATE TABLE IF NOT EXISTS lechek.achievements(
         player bigint NOT NULL REFERENCES lechek.players ON DELETE CASCADE,
         medal smallint NOT NULL CHECK(medal BETWEEN 0 AND 9), earned_at timestamptz,

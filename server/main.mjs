@@ -15,6 +15,11 @@ const rememberSeconds=180*24*60*60
 const hash=t=>createHash('sha256').update(t).digest('hex')
 const derive=(key,salt)=>promisify(scrypt)(key,salt,64,{N:131072,r:8,p:1,maxmem:160*1024*1024})
 const fail=status=>{throw Object.assign(Error(),{status})}
+async function rejectSession(db,id,res){
+  const previous=await db.query('SELECT 1 FROM lechek.replaced_sessions WHERE hash=$1 AND expires>now()',[id])
+  if(previous.rowCount)res.setHeader('X-Lechek-Session','replaced')
+  fail(401)
+}
 function json(res,result,status=200){
   res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'})
   res.end(JSON.stringify(result))
@@ -87,7 +92,7 @@ async function google(req,res,path,body){
     id=hash(token)
     owner=(await pool.query(`SELECT p.id,p.salt,p.digest FROM lechek.sessions s JOIN lechek.players p ON p.id=s.player
       WHERE s.hash=$1 AND s.expires>now()`,[id])).rows[0]
-    if(!owner)fail(401)
+    if(!owner)return rejectSession(pool,id,res)
   }
   if(path==='/api/google/challenge'){
     if(body.code!==undefined||body.issue===true)fail(400)
@@ -102,7 +107,7 @@ async function google(req,res,path,body){
       await transaction(async db=>{
         await redeem(db,proof)
         const live=await db.query('SELECT 1 FROM lechek.sessions WHERE hash=$1 AND player=$2 AND expires>now() FOR UPDATE',[id,owner.id])
-        if(!live.rowCount)fail(401)
+        if(!live.rowCount)return rejectSession(db,id,res)
         const q=await db.query('UPDATE lechek.players SET google_sub=$1 WHERE id=$2 AND google_sub IS NULL',[proof.subject,owner.id])
         if(!q.rowCount)fail(409)
       })
@@ -226,7 +231,7 @@ async function api(req,res,path){
   }
   if(path==='/api/session'){
     const live=await pool.query('SELECT (SELECT count(*)::int FROM lechek.messages m WHERE m.player_id=s.player AND m.read_at IS NULL) AS unread FROM lechek.sessions s WHERE s.hash=$1 AND s.expires>now()',[id])
-    if(!live.rowCount)fail(401)
+    if(!live.rowCount)return rejectSession(pool,id,res)
     return json(res,{ok:true,unread:live.rows[0].unread})
   }
   if(path==='/api/achievements'){
@@ -240,7 +245,7 @@ async function api(req,res,path){
   const result=await transaction(async db=>{
     // Keep the token valid under lock until the player's write commits.
     const session=await db.query('SELECT player FROM lechek.sessions WHERE hash=$1 AND expires>now() FOR UPDATE',[id])
-    if(!session.rowCount)fail(401)
+    if(!session.rowCount)return rejectSession(db,id,res)
     const player=session.rows[0].player
     const {name,profile,google_sub}=(await db.query('SELECT name,profile,google_sub FROM lechek.players WHERE id=$1',[player])).rows[0]
     if(path.startsWith('/api/mail/'))return playerMail(db,player,path,body,profile)
@@ -293,6 +298,8 @@ export async function start(page){
   })
   try{
     await setup()
+    setInterval(()=>pool.query('DELETE FROM lechek.replaced_sessions WHERE expires<=now()')
+      .catch(()=>console.error('Session cleanup failed')),86400000).unref()
     await purgeCaptures(pool)
     setInterval(()=>purgeCaptures(pool).catch(()=>console.error('Capture cleanup failed')),3600000).unref()
   }catch(e){console.error('Database setup failed',e.code||e.name);process.exit(1)}
