@@ -72,3 +72,11 @@ curl -fsS http://127.0.0.1:8096/api/health
 ```
 
 `docker compose down` API-ni dayandırır. Oyunçu məlumatları xarici PostgreSQL bazasında qalır.
+
+## Android ekran testi
+
+1.1.18 versiyasından etibarən hesabına daxil olan oyunçu **Ayarlar → Ekran testi → İcazə ver** seçə bilər. Eyni bölmədə **Dayandır** ilə avtomatik çəkiliş bağlanır. Oyun hər açılışda ən çox dörd döyüş kadrı göndərir. İlkin ölçmə və profil sorğularına şəkil əlavə edilmir.
+
+`POST /api/screen/capture` aktiv oyun sessiyası tələb edir. Proksi 530432 baytadək JSON qəbul etməlidir. API JPEG-i yenidən kodlayır. Serverdə son 200 şəkil üçün yer ayrılır. 7 gündən köhnə kadrlar görünmür və saatlıq təmizləmə zamanı silinir. Şəkillərdə istifadəçi identifikatoru saxlanılmır. İdarəçi üçün şəkil siyahısı və JPEG ünvanları `BALANCE_ADMIN_TOKEN` tələb edir. Yeni açar lazım deyil.
+
+Yeni versiyada `/api/health` cavabında `X-Lechek-Captures` başlığının dəyəri 1 olur. Docker yığımında `sharp` paketinin platformaya uyğun asılılıqları da quraşdırılmalıdır.

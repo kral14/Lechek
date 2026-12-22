@@ -1,4 +1,4 @@
-import {screenEvent} from './screens.mjs'
+import {screenEvent,screenHistory,readCapture,storeCapture,purgeCaptures} from './screens.mjs'
 import {createServer} from 'node:http'
 import {pathToFileURL} from 'node:url'
 import {pool,transaction,setup,addAchievements} from './database.mjs'
@@ -140,6 +140,7 @@ async function api(req,res,path){
     res.setHeader('X-Lechek-Rose','1')
     res.setHeader('X-Lechek-Energy','1')
     res.setHeader('X-Lechek-Swarm','1')
+    res.setHeader('X-Lechek-Captures','1')
     res.setHeader('X-Lechek-Google','2')
     return json(res,{ok:true})
   }
@@ -147,7 +148,34 @@ async function api(req,res,path){
   if(path==='/api/admin/screens'&&req.method==='GET'){
     limit('screens-admin:'+req.socket.remoteAddress,30)
     authorizeBalance(req)
-    return json(res,(await pool.query('SELECT created,event FROM lechek.screen_events ORDER BY created DESC LIMIT 200')).rows)
+    return json(res,await screenHistory(pool))
+  }
+  const image=path.match(/^\/api\/admin\/screens\/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/)
+  if(image&&req.method==='GET'){
+    limit('captures-admin:'+req.socket.remoteAddress,90)
+    authorizeBalance(req)
+    const jpeg=await readCapture(pool,image[1])
+    if(!jpeg)fail(404)
+    res.writeHead(200,{'Content-Type':'image/jpeg','Content-Length':jpeg.length,'Cache-Control':'private, no-store'})
+    return res.end(jpeg)
+  }
+  if(path==='/api/screen/capture'&&req.method==='POST'){
+    if(req.headers['x-lechek']!=='native')fail(403)
+    if(!/^application\/json\b/i.test(req.headers['content-type']||''))fail(415)
+    if(Number(req.headers['content-length'])>530432)fail(413)
+    const token=req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1]
+    if(!token)fail(401)
+    limit('capture-ip:'+req.socket.remoteAddress,90)
+    const live=await pool.query('SELECT player FROM lechek.sessions WHERE hash=$1 AND expires>now()',[hash(token)])
+    if(!live.rowCount)fail(401)
+    limit('capture-player:'+live.rows[0].player,12)
+    const chunks=[]
+    let size=0
+    for await(const part of req){size+=part.length;if(size>530432)fail(413);chunks.push(part)}
+    let data
+    try{data=JSON.parse(Buffer.concat(chunks).toString())}catch{fail(400)}
+    if(!data||typeof data!=='object')fail(400)
+    return json(res,await storeCapture(pool,data))
   }
   const editor=path==='/api/admin/balance'
   if(editor){
@@ -259,6 +287,8 @@ export async function start(page){
   })
   try{
     await setup()
+    await purgeCaptures(pool)
+    setInterval(()=>purgeCaptures(pool).catch(()=>console.error('Capture cleanup failed')),3600000).unref()
   }catch(e){console.error('Database setup failed',e.code||e.name);process.exit(1)}
   server.listen(port,'0.0.0.0',()=>console.log('Lechek API listening on '+port))
   process.on('SIGTERM',()=>server.close(()=>pool.end()))

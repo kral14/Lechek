@@ -44,6 +44,10 @@ export async function setup(){
     await db.query(`CREATE SCHEMA IF NOT EXISTS lechek;
       CREATE SEQUENCE IF NOT EXISTS lechek.screen_counter;
       CREATE TABLE IF NOT EXISTS lechek.screen_events(slot integer PRIMARY KEY, created timestamptz DEFAULT now(), event jsonb NOT NULL);
+      CREATE SEQUENCE IF NOT EXISTS lechek.capture_counter;
+      CREATE TABLE IF NOT EXISTS lechek.battle_captures(
+        slot integer PRIMARY KEY, id uuid UNIQUE NOT NULL, created timestamptz NOT NULL DEFAULT now(),
+        event jsonb NOT NULL, jpeg bytea NOT NULL CHECK(octet_length(jpeg) BETWEEN 1 AND 393216));
       CREATE TABLE IF NOT EXISTS lechek.balance_versions(
         revision integer PRIMARY KEY CHECK(revision>0), settings jsonb NOT NULL,
         published_at timestamptz NOT NULL DEFAULT now());

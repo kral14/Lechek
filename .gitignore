@@ -31,6 +31,8 @@ node_modules/
 *.dpapi
 /.signing/
 /ReleaseOut/
+/MailDesk/Portable/
+/MailDesk/ScreenReports/
 __pycache__/
 /Tests/View*.png
 /Tests/phone-login.png

@@ -1,4 +1,6 @@
 import {readFileSync} from 'node:fs'
+import {randomUUID} from 'node:crypto'
+import sharp from 'sharp'
 const profiles=JSON.parse(readFileSync(new URL('./config/Screens.json',import.meta.url),'utf8'))
 const invalid=()=>{throw Object.assign(Error(),{status:422})}
 const fields=['left','right','top','bottom','dpi','gesture','android','width','height']
@@ -40,4 +42,48 @@ export async function screenEvent(db,body,report){
   const event=screenInfo(body,report)
   await db.query("INSERT INTO lechek.screen_events(slot,event) VALUES(nextval('lechek.screen_counter') % 2000,$1) ON CONFLICT(slot) DO UPDATE SET event=excluded.event,created=now()",[event])
   return report?{ok:true}:event.result
+}
+
+// Images have their own bounded history. Normal layout reports never contain image data.
+const fresh="created > now() - interval '7 days'"
+export const purgeCaptures=db=>db.query('DELETE FROM lechek.battle_captures WHERE NOT ('+fresh+')')
+export async function screenHistory(db){
+  return (await db.query(`SELECT created,event,NULL::uuid AS image FROM lechek.screen_events
+    UNION ALL SELECT created,event,id FROM lechek.battle_captures WHERE ${fresh}
+    ORDER BY created DESC LIMIT 200`)).rows
+}
+export async function readCapture(db,id){
+  const {rows}=await db.query('SELECT jpeg FROM lechek.battle_captures WHERE id=$1 AND '+fresh,[id])
+  return rows[0]?.jpeg
+}
+let decoding=0
+export async function storeCapture(db,body){
+  const {consent,scene,zoom,bugs,quality,jpeg}=body
+  if(consent!==true||!['battle','selection','crowd','zoom'].includes(scene)||
+    !Number.isInteger(zoom)||zoom<100||zoom>236||!Number.isInteger(bugs)||bugs<0||bugs>5000||
+    ![0,1,2].includes(quality)||typeof jpeg!=='string'||jpeg.length>524288||!jpeg.startsWith('/9j/'))invalid()
+  const event=screenInfo(body,true)
+  const input=Buffer.from(jpeg,'base64')
+  if(input.toString('base64')!==jpeg||input.readUInt16BE(input.length-2)!==0xffd9)invalid()
+  if(decoding>=2)throw Object.assign(Error(),{status:429})
+  let output
+  ++decoding
+  try{
+    const image=sharp(input,{limitInputPixels:1440*1440,failOn:'warning'})
+    const {format,width,height}=await image.metadata()
+    const w=Math.min(body.width,1440)
+    if(format!=='jpeg'||width!==w||Math.abs(height-w*body.height/body.width)>1)invalid()
+    // Re-encode to discard all metadata and reject malformed or oversized frames.
+    output=await image.jpeg({quality:85}).toBuffer()
+    if(output.length>393216)invalid()
+  }catch{invalid()}finally{--decoding}
+  event.phase='capture'
+  Object.assign(event.data,{scene,zoom,bugs,quality})
+  // Zoom intentionally crops the board. Its edges do not diagnose the unzoomed layout.
+  if(zoom>100)event.issues=event.issues.filter(s=>!['row-spacing','side-overlap','header-overlap','picker-overlap'].includes(s))
+  await db.query(`INSERT INTO lechek.battle_captures(slot,id,event,jpeg)
+    VALUES(nextval('lechek.capture_counter') % 200,$1,$2,$3)
+    ON CONFLICT(slot) DO UPDATE SET id=excluded.id,event=excluded.event,jpeg=excluded.jpeg,created=now()`,
+    [randomUUID(),event,output])
+  return {ok:true}
 }
