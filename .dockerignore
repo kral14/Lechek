@@ -2,6 +2,8 @@
 !server/
 !server/package.json
 !server/package-lock.json
+!server/screens.mjs
+!server/config/Screens.json
 !server/main.mjs
 !server/google.mjs
 !server/mail.mjs

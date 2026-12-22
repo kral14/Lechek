@@ -1,3 +1,4 @@
+import {screenEvent} from './screens.mjs'
 import {createServer} from 'node:http'
 import {pathToFileURL} from 'node:url'
 import {pool,transaction,setup,addAchievements} from './database.mjs'
@@ -143,6 +144,11 @@ async function api(req,res,path){
     return json(res,{ok:true})
   }
   if(path==='/api/balance'&&req.method==='GET')return json(res,await readBalance(pool))
+  if(path==='/api/admin/screens'&&req.method==='GET'){
+    limit('screens-admin:'+req.socket.remoteAddress,30)
+    authorizeBalance(req)
+    return json(res,(await pool.query('SELECT created,event FROM lechek.screen_events ORDER BY created DESC LIMIT 200')).rows)
+  }
   const editor=path==='/api/admin/balance'
   if(editor){
     limit('balance:'+req.socket.remoteAddress,60)
@@ -163,6 +169,11 @@ async function api(req,res,path){
     for await(const part of req){size+=part.length;if(size>49152)fail(413);chunks.push(part)}
     try{body=JSON.parse(Buffer.concat(chunks).toString())}catch{fail(400)}
     if(!body||typeof body!=='object')fail(400)
+    if(path==='/api/screen/profile'||path==='/api/screen/report'){
+      limit('screens:'+req.socket.remoteAddress,240)
+      if(size>2048)fail(413)
+      return json(res,await screenEvent(pool,body,path.endsWith('/report')))
+    }
     if(editor)return json(res,await transaction(db=>balanceEditor(db,body)))
     if(admin)return json(res,await adminMail(req,path,body))
     if(['/api/google/challenge','/api/google/desktop','/api/google/login','/api/google/link'].includes(path))return google(req,res,path,body)

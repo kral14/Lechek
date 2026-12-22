@@ -1,0 +1,6 @@
+[
+ {"id":"poco-m3","revision":1,"models":["M2010J19CG","M2010J19CI","POCO M3"],"aspect":2.1667,"minBottom":16,"gesturePad":3,"topPad":16,"sidePad":0},
+ {"id":"wide","revision":1,"models":[],"aspect":2.1,"minBottom":28,"gesturePad":5,"topPad":6,"sidePad":0},
+ {"id":"standard","revision":1,"models":[],"aspect":1.78,"minBottom":28,"gesturePad":5,"topPad":0,"sidePad":0},
+ {"id":"tablet","revision":1,"models":[],"aspect":1.4,"minBottom":28,"gesturePad":5,"topPad":0,"sidePad":0}
+]
