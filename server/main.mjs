@@ -141,6 +141,7 @@ async function api(req,res,path){
     res.setHeader('X-Lechek-Energy','1')
     res.setHeader('X-Lechek-Swarm','1')
     res.setHeader('X-Lechek-Captures','1')
+    res.setHeader('X-Lechek-Launch','1')
     res.setHeader('X-Lechek-Google','2')
     return json(res,{ok:true})
   }
@@ -200,7 +201,12 @@ async function api(req,res,path){
     if(path==='/api/screen/profile'||path==='/api/screen/report'){
       limit('screens:'+req.socket.remoteAddress,240)
       if(size>2048)fail(413)
-      return json(res,await screenEvent(pool,body,path.endsWith('/report')))
+      const result=await screenEvent(pool,body,path.endsWith('/report'))
+      if(result===null){
+        res.writeHead(204,{'Cache-Control':'no-store'})
+        return res.end()
+      }
+      return json(res,result)
     }
     if(editor)return json(res,await transaction(db=>balanceEditor(db,body)))
     if(admin)return json(res,await adminMail(req,path,body))

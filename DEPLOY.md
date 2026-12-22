@@ -75,6 +75,8 @@ curl -fsS http://127.0.0.1:8096/api/health
 
 ## Android ekran testi
 
+1.1.19 versiyası oyun açılarkən cihazın modelinə və ölçülərinə uyğun ekran profilini yoxlayır. `server/config/Screens.json` faylında profilin parametrlərini dəyişəndə onun `revision` nömrəsini də artır. Cihazda həmin profil və versiya artıq varsa, `/api/screen/profile` 204 qaytarır. Digər hallarda yeni paket göndərilir. `/api/health` cavabında `X-Lechek-Launch` başlığı 1 olmalıdır.
+
 1.1.18 versiyasından etibarən hesabına daxil olan oyunçu **Ayarlar → Ekran testi → İcazə ver** seçə bilər. Eyni bölmədə **Dayandır** ilə avtomatik çəkiliş bağlanır. Oyun hər açılışda ən çox dörd döyüş kadrı göndərir. İlkin ölçmə və profil sorğularına şəkil əlavə edilmir.
 
 `POST /api/screen/capture` aktiv oyun sessiyası tələb edir. Proksi 530432 baytadək JSON qəbul etməlidir. API JPEG-i yenidən kodlayır. Serverdə son 200 şəkil üçün yer ayrılır. 7 gündən köhnə kadrlar görünmür və saatlıq təmizləmə zamanı silinir. Şəkillərdə istifadəçi identifikatoru saxlanılmır. İdarəçi üçün şəkil siyahısı və JPEG ünvanları `BALANCE_ADMIN_TOKEN` tələb edir. Yeni açar lazım deyil.

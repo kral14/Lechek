@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict'
-import {screenInfo,storeCapture} from '../server/screens.mjs'
+import {screenInfo,screenEvent,storeCapture} from '../server/screens.mjs'
 const data={model:'Xiaomi M2010J19CG',width:2340,height:1080,left:40,right:0,top:0,bottom:0,dpi:392,gesture:0,android:31,version:'1.1.17'}
 assert.equal(screenInfo(data).result.id,'poco-m3')
+const db={query:async()=>{}}
+const first=await screenEvent(db,data,false)
+assert.equal(first.id,'poco-m3')
+const current={...data,applied:first.id,revision:first.revision}
+assert.equal(await screenEvent(db,current,false),null)
+assert.deepEqual(await screenEvent(db,{...current,revision:0},false),first)
+assert.deepEqual(await screenEvent(db,{...current,applied:'wide'},false),first)
+assert.notEqual((await screenEvent(db,{...current,model:'Other'},false)).id,'poco-m3')
 for(const [width,id] of [[2300,'wide'],[1920,'standard'],[1440,'tablet']])
   assert.equal(screenInfo({...data,model:'Unknown',width}).result.id,id)
 assert.throws(()=>screenInfo({...data,width:-1}))

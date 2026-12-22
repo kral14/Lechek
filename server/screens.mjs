@@ -40,8 +40,10 @@ export function screenInfo(body,report=false){
 }
 export async function screenEvent(db,body,report){
   const event=screenInfo(body,report)
+  const cached=!report&&body.applied===event.result.id&&body.revision===event.result.revision
+  if(!report)event.delivery=cached?'cached':'download'
   await db.query("INSERT INTO lechek.screen_events(slot,event) VALUES(nextval('lechek.screen_counter') % 2000,$1) ON CONFLICT(slot) DO UPDATE SET event=excluded.event,created=now()",[event])
-  return report?{ok:true}:event.result
+  return report?{ok:true}:cached?null:event.result
 }
 
 // Images have their own bounded history. Normal layout reports never contain image data.
