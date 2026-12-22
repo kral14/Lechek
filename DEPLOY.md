@@ -82,3 +82,7 @@ curl -fsS http://127.0.0.1:8096/api/health
 `POST /api/screen/capture` aktiv oyun sessiyası tələb edir. Proksi 530432 baytadək JSON qəbul etməlidir. API JPEG-i yenidən kodlayır. Serverdə son 200 şəkil üçün yer ayrılır. 7 gündən köhnə kadrlar görünmür və saatlıq təmizləmə zamanı silinir. Şəkillərdə istifadəçi identifikatoru saxlanılmır. İdarəçi üçün şəkil siyahısı və JPEG ünvanları `BALANCE_ADMIN_TOKEN` tələb edir. Yeni açar lazım deyil.
 
 Yeni versiyada `/api/health` cavabında `X-Lechek-Captures` başlığının dəyəri 1 olur. Docker yığımında `sharp` paketinin platformaya uyğun asılılıqları da quraşdırılmalıdır.
+
+HTTPS proksisini yenidən quranda [şəkil göndərişi qaydasını](Release/screen-capture.inc) Nginx-in `server` blokuna bir dəfə əlavə et. Yalnız `location = /api/screen/capture` üçün hədd 530432 baytdır. Digər sorğular üçün 48k həddini saxla. `nginx -t` yoxlamasından sonra konfiqurasiyanı yenidən yüklə.
+
+`node Tests/capture-proxy.mjs https://SERVER` əmri ilə canlı proksini yoxla. SERVER əvəzinə oyun serverinin ünvanını yaz. Sınaq şəkil və açar göndərmir. 530432 baytlıq sorğu API-yə çatıb sessiya olmadığı üçün 401, bir bayt artıq sorğu isə 413 qaytarmalıdır.
