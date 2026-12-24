@@ -13,13 +13,16 @@ canvas{display:block;width:100vw;height:100dvh;outline:0;touch-action:none}
 </head><body><canvas id="garden" tabindex="-1" aria-label="Ləçək oyun meydanı"></canvas>
 <div id="wait"><img src="/island.png" alt=""><span id="note">Bağ hazırlanır…</span><progress id="bar" max="1" value="0"></progress><a href="/">Geri qayıt</a></div>
 <script src="/session.js"></script>
+<script src="/packages.js"></script>
 <script src="/Build/Island.loader.js"></script>
 <script>
 const canvas=document.querySelector('canvas')
 async function boot(){
+let dataUrl
 try{
+ dataUrl=await gardenPackages(document.querySelector('#note'),document.querySelector('#bar'))
  await createUnityInstance(canvas,{
- dataUrl:'/Build/Island.data',frameworkUrl:'/Build/Island.framework.js',codeUrl:'/Build/Island.wasm',
+ dataUrl,frameworkUrl:'/Build/Island.framework.js',codeUrl:'/Build/Island.wasm',
  companyName:'Garden Studio',productName:'Lechek',streamingAssetsUrl:'/StreamingAssets',
  devicePixelRatio:Math.min(devicePixelRatio,window.gardenTouch?1.25:1.6),matchWebGLToCanvasSize:true
 },f=>{
@@ -33,6 +36,6 @@ try{
  const retry=document.querySelector('#bar')
  const btn=document.createElement('button')
  btn.textContent='Yenidən cəhd et';btn.onclick=()=>location.reload();retry.replaceWith(btn)
-}}
+}finally{if(dataUrl?.startsWith('blob:'))URL.revokeObjectURL(dataUrl)}}
 boot()
 </script></body></html>

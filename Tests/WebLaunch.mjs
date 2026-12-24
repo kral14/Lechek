@@ -28,6 +28,8 @@ try{
  tab.on('console',msg=>{if(/exception|abort|error|failed|unsupported/i.test(msg.text()))console.log(msg.text().slice(0,180))})
  tab.on('dialog',async d=>{errors.push(d.message().slice(0,200));await d.dismiss()})
  await tab.goto(origin)
+ let packages=0
+ tab.on('request',r=>{if(r.url().includes('/Build/parts/'))packages++})
  await tab.waitForSelector('#install')
  await tab.locator('#guest').tap()
  await tab.waitForSelector('#turn')
@@ -38,6 +40,19 @@ try{
  await tab.touchscreen.tap(719,334)
  await tab.waitForTimeout(3500)
  await tab.screenshot({path:'TempWebPlayer/mobile-fight.png'})
+ assert(packages>0)
+ console.log('First load',packages)
+ for(const missing of [0,1]){
+  if(missing)await tab.evaluate(async()=>{
+   const store=await caches.open('lechek-parts-v1')
+   await store.delete((await store.keys())[0])
+  })
+  packages=0
+  await tab.reload()
+  await tab.waitForSelector('#wait',{state:'hidden',timeout:60000})
+  console.log('Restored',packages)
+  assert.equal(packages,missing)
+ }
  assert.equal(await tab.locator('#garden').isVisible(),true)
  assert.deepEqual(errors,[])
  console.log('WebGL guest launch OK')

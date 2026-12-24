@@ -3,8 +3,19 @@ window.gardenTouch = (navigator.maxTouchPoints>0 && matchMedia('(pointer: coarse
 if(window.gardenTouch&&location.pathname==='/play.html'){
   const root=document.documentElement
   root.classList.add('touch')
+  let portrait=false
+  window.gardenPortrait=on=>{
+    portrait=on
+    if(document.fullscreenElement)screen.orientation?.unlock?.()
+    orient()
+  }
   function orient(){
-    window.gardenBlocked=innerWidth<=innerHeight
+    window.gardenBlocked=portrait?innerWidth>innerHeight:innerWidth<=innerHeight
+    const title=document.querySelector('#turn h2')
+    if(title){
+      title.textContent=portrait?'Telefonu şaquli tut':'Telefonu yana çevir'
+      document.querySelector('#turn p').textContent=portrait?'Ortaq mod şaquli oynanılır.':'Ləçək üfüqi rejimdə oynanılır.'
+    }
     root.classList.toggle('turn',window.gardenBlocked)
     const main=document.querySelector('main,canvas')
     if(main)main.inert=window.gardenBlocked
@@ -40,7 +51,7 @@ if(window.gardenTouch&&location.pathname==='/play.html'){
       button.onclick=async()=>{
         try{
           if(!document.fullscreenElement)await root.requestFullscreen()
-          await screen.orientation.lock('landscape')
+          await screen.orientation.lock(portrait?'portrait':'landscape')
         }catch{button.hidden=true}
         orient()
       }

@@ -1,5 +1,7 @@
 import {screenEvent,screenHistory,readCapture,storeCapture,purgeCaptures} from './screens.mjs'
 import {createServer} from 'node:http'
+import {roomService} from './coop.mjs'
+const match=roomService()
 import {pathToFileURL} from 'node:url'
 import {pool,transaction,setup,addAchievements} from './database.mjs'
 import {createHash,randomBytes,scrypt,timingSafeEqual} from 'node:crypto'
@@ -183,6 +185,20 @@ async function api(req,res,path){
     try{data=JSON.parse(Buffer.concat(chunks).toString())}catch{fail(400)}
     if(!data||typeof data!=='object')fail(400)
     return json(res,await storeCapture(pool,data))
+  }
+  if(path==='/api/coop'){
+    if(req.method!=='POST')fail(405)
+    const id=req.headers['x-coop-player']
+    if(!/^[a-f0-9]{32}$/.test(id||'')||!/^application\/json\b/i.test(req.headers['content-type']||''))fail(400)
+    limit('coop:'+id,600)
+    let size=0
+    const parts=[]
+    for await(const chunk of req){size+=chunk.length;if(size>2048)fail(413);parts.push(chunk)}
+    let body
+    try{body=JSON.parse(Buffer.concat(parts).toString())}catch{fail(400)}
+    if(!body||typeof body.op!=='string')fail(400)
+    if(['create','practice','join'].includes(body.op))limit('room:'+id,30)
+    return json(res,match(id,body))
   }
   const editor=path==='/api/admin/balance'
   if(editor){

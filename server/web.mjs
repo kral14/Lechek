@@ -15,8 +15,9 @@ async function digest(file){
 }
 export async function page(req,res,path){
  const name=path==='/'?'index.html':path.slice(1)
- const compressed=gz.has(name)
- if(!compressed&&!files.has(name))return res.writeHead(404).end()
+ const part=/^Build\/parts\/[a-f0-9]{64}$/.test(name)
+ const compressed=part||gz.has(name)
+ if(!compressed&&!files.has(name)&&name!=='Build/packages.json'&&name!=='packages.js')return res.writeHead(404).end()
  if(!['GET','HEAD'].includes(req.method))return res.writeHead(405).end()
  const file=new URL('./public/'+name+(compressed?'.gz':''),import.meta.url)
  const info=await stat(file).catch(()=>null)
@@ -27,7 +28,7 @@ export async function page(req,res,path){
  res.setHeader('ETag',etag)
  res.setHeader('Cache-Control','no-cache')
  if(req.headers['if-none-match']===etag)return res.writeHead(304).end()
- res.setHeader('Content-Type',mime[name.split('.').pop()])
+ res.setHeader('Content-Type',part?mime.data:name==='Build/packages.json'?'application/json':mime[name.split('.').pop()])
  if(compressed)res.setHeader('Content-Encoding','gzip')
  let start=0,end=info.size-1
  if(name.endsWith('.mp4')){

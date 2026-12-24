@@ -21,6 +21,8 @@ node_modules/
 /server/.cache/
 /server/public/Build/*.map
 /server/public/Build/Island.data.gz
+/server/public/Build/parts/
+/server/public/Build/packages.json
 *.pem
 *.key
 *.pfx

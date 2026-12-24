@@ -88,3 +88,9 @@ Yeni versiyada `/api/health` cavabında `X-Lechek-Captures` başlığının dəy
 HTTPS proksisini yenidən quranda [şəkil göndərişi qaydasını](Release/screen-capture.inc) Nginx-in `server` blokuna bir dəfə əlavə et. Yalnız `location = /api/screen/capture` üçün hədd 530432 baytdır. Digər sorğular üçün 48k həddini saxla. `nginx -t` yoxlamasından sonra konfiqurasiyanı yenidən yüklə.
 
 `node Tests/capture-proxy.mjs https://SERVER` əmri ilə canlı proksini yoxla. SERVER əvəzinə oyun serverinin ünvanını yaz. Sınaq şəkil və açar göndərmir. 530432 baytlıq sorğu API-yə çatıb sessiya olmadığı üçün 401, bir bayt artıq sorğu isə 413 qaytarmalıdır.
+
+## WebGL paketləri və ortaq mod
+
+Lokal sınaqda unpack əməliyyatından sonra `node server/packages.mjs` işlət. Docker bunu avtomatik edir. Brauzer məzmunun SHA-256 dəyəri ilə paketləri tapır və yoxlayır. Saxlama yeri məhduddursa, növbəti açılışda bəzi hissələr yenidən endirilə bilər. Unity kodu və video ayrıca fayllardır.
+
+Ortaq modun sınaq otaqları bir server prosesinin yaddaşında saxlanılır. Yenidən yayım otaqları bağlayır. Sınaq bonusu hesaba yazılmır. İki brauzerlə yoxlamaq üçün lokal sınaq konteynerini 127.0.0.1 ünvanının 18164 portunda işə salıb `node Tests/WebPair.mjs` işlət.
