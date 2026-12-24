@@ -20,6 +20,7 @@ node_modules/
 /Temp*/
 /server/.cache/
 /server/public/Build/*.map
+/server/public/Build/Island.data.gz
 *.pem
 *.key
 *.pfx

@@ -1,0 +1,4 @@
+server/webdata/part-* binary
+server/webdata/checksum text eol=lf
+server/public/Build/*.gz binary
+server/public/StreamingAssets/*.mp4 binary

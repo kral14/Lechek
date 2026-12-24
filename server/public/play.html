@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="az"><head><meta charset="utf-8"><title>Ləçək • Bağ</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#0a3543"><link rel="icon" href="/icon.svg"><link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/landscape.css"><script src="/landscape.js"></script>
+<link rel="apple-touch-icon" href="/icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Ləçək"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<style>*{box-sizing:border-box}html,body{height:100%;margin:0;overflow:hidden;overscroll-behavior:none;touch-action:none}body{position:fixed;inset:0;background:#083443;color:#fff8cf;font:600 19px system-ui}
+canvas{display:block;width:100vw;height:100dvh;outline:0;touch-action:none}
+#wait{background:radial-gradient(ellipse at center,#188181,#082c3b);position:fixed;inset:0;display:grid;justify-items:center;align-content:center;gap:18px}
+#wait[hidden]{display:none}img{max-width:min(76vw,53vh)}progress{accent-color:#ffc741;width:240px;height:15px}a{color:#88f1bf}</style>
+</head><body><canvas id="garden" tabindex="-1" aria-label="Ləçək oyun meydanı"></canvas>
+<div id="wait"><img src="/island.png" alt=""><span id="note">Bağ hazırlanır…</span><progress id="bar" max="1" value="0"></progress><a href="/">Geri qayıt</a></div>
+<script src="/session.js"></script>
+<script src="/Build/Island.loader.js"></script>
+<script>
+const canvas=document.querySelector('canvas')
+async function boot(){
+try{
+ await createUnityInstance(canvas,{
+ dataUrl:'/Build/Island.data',frameworkUrl:'/Build/Island.framework.js',codeUrl:'/Build/Island.wasm',
+ companyName:'Garden Studio',productName:'Lechek',streamingAssetsUrl:'/StreamingAssets',
+ devicePixelRatio:Math.min(devicePixelRatio,window.gardenTouch?1.25:1.6),matchWebGLToCanvasSize:true
+},f=>{
+ document.querySelector('progress').value=f
+ document.querySelector('#note').textContent=f<.9?'Oyun yüklənir · '+Math.round(f*100)+'%':'Bağ hazırlanır…'
+})
+ document.querySelector('#wait').hidden=true;canvas.focus()
+}catch(error){
+ console.error(error)
+ document.querySelector('#note').textContent='Oyun açılmadı. Bağlantını və WebGL 2 dəstəyini yoxla.'
+ const retry=document.querySelector('#bar')
+ const btn=document.createElement('button')
+ btn.textContent='Yenidən cəhd et';btn.onclick=()=>location.reload();retry.replaceWith(btn)
+}}
+boot()
+</script></body></html>

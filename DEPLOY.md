@@ -1,6 +1,8 @@
 # Ləçək API
 
-Bu repoda hesablar, oyun gedişi, mağaza, laboratoriya və nailiyyətlər üçün API var. Docker yalnız API-ni işə salır. Unity layihəsi və WebGL faylları ayrıca saxlanılır.
+Docker həm API-ni, həm də Ləçək WebGL oyununu eyni ünvanda işə salır. Safari-də əsas ünvanı aç, Paylaş menyusundan Ana ekrana əlavə et seç. İlk açılış üçün internet lazımdır.
+
+WebGL yığımından sonra layihənin kökündə `node Release/WebData.mjs pack` işlət. Oyun məlumatı Git üçün 40 MiB hissələrə ayrılır. Docker yığım zamanı hissələri birləşdirir və faylın SHA-256 dəyərini yoxlayır. Lokal sınaq üçün repodan endirdikdən sonra `node Release/WebData.mjs unpack` və `node Tests/WebLaunch.mjs` işlət. Test üçün server qovluğunda inkişaf asılılıqları və kompüterdə Chrome lazımdır.
 
 ## MasterDeploy ilə quraşdırma
 
@@ -9,7 +11,7 @@ Tətbiqin Docker adını kiçik hərflərlə `lechek` yaz. `kral14/Lechek` repos
 1. `DATABASE_URL` üçün PostgreSQL bağlantısını paneldə məxfi dəyişən kimi saxla.
 2. Panel `PORT=8082` ötürürsə, xarici və daxili portu `8082` seç. Panel daxili portu `8080` olaraq sabitləyirsə, konteynerdə `PORT=8080` seç və xarici portu `8082` saxla. `PORT` verilməyəndə API konteynerdə `8080` dinləyir.
 3. Yenidən yığ və yayımla. Loqda `Lechek API listening on 8082` sətrindəki port panelin daxili portu ilə uyğun gəlməlidir.
-4. Sağlamlıq yoxlaması üçün `GET /api/health` istifadə et. API ayrıca işləyəndə `GET /` də eyni cavabı verir. Açıq HTTP üzərindən yalnız sağlamlıq cavabını yoxla. Hesaba giriş üçün HTTPS və ya SSH tuneli istifadə et.
+4. Sağlamlıq yoxlaması üçün `GET /api/health` istifadə et. `GET /` oyun səhifəsini açır. Hesaba giriş üçün HTTPS istifadə et.
 
 ## Docker Compose ilə quraşdırma
 

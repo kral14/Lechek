@@ -326,4 +326,4 @@ export async function start(page){
   server.listen(port,'0.0.0.0',()=>console.log('Lechek API listening on '+port))
   process.on('SIGTERM',()=>server.close(()=>pool.end()))
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)await start()
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)await start((await import('./web.mjs')).page)

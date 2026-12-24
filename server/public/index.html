@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="az"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#082c3b"><title>Ləçək • Ada müdafiəsi</title>
+<link rel="icon" href="/icon.svg"><link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Ləçək"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="stylesheet" href="/garden.css"><link rel="stylesheet" href="/landscape.css">
+<script src="/landscape.js"></script><script defer src="/lobby.js"></script></head>
+<body><main>
+<section class="art">
+<h1>Ləçək</h1>
+<p>Bağını qur. Kristalı qoru.</p>
+<p id="install" hidden>Safari-də Paylaş → Ana ekrana əlavə et</p>
+<img src="/island.png" alt="Lalə və Şeh çiçəkləri adanı rəngli böcəklərdən qoruyur">
+</section>
+<section class="card">
+<header><img src="/icon.svg" width="48" height="48" alt=""><h2 id="title">Bağa giriş</h2></header>
+<form id="auth" hidden>
+<div class="switch"><button type="button" id="login" aria-pressed="true">Giriş</button><button type="button" id="create" aria-pressed="false">Qeydiyyat</button></div>
+<label for="username">Oyunçu adı</label>
+<input id="username" required minlength="3" maxlength="24" pattern="[A-Za-z0-9_]{3,24}" autocapitalize="none" spellcheck="false" autocomplete="username" placeholder="Oyunçu adın" title="3–24 simvol, a–z, 0–9 və _">
+<label for="password">Şifrə</label>
+<input required id="password" minlength="8" maxlength="128" autocomplete="current-password" type="password" placeholder="Ən azı 8 simvol">
+<p id="hint">Hesabınla hər cihazda qaldığın yerdən davam et.</p>
+<button class="primary" id="submit">Daxil ol</button></form>
+<div id="resume" hidden>
+<div class="stats"><span><b id="wins"></b>Qələbə</span><span><b id="kills"></b>Böcək</span><span><b id="medals"></b>Nailiyyət</span></div>
+<p id="island"></p><a class="primary" href="/play.html" id="play">Davam et</a>
+<button type="button" class="link" id="logout">Hesabdan çıx</button>
+</div>
+<p role="status" id="message">Hesab yoxlanılır…</p>
+<a class="link" id="guest" href="/play.html?guest" hidden>Qonaq kimi oyna</a>
+</section></main></body></html>
