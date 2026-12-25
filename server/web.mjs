@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto'
 import {pipeline} from 'node:stream/promises'
 const mime={html:'text/html; charset=utf-8',js:'text/javascript',css:'text/css',svg:'image/svg+xml',
  webmanifest:'application/manifest+json',png:'image/png',wasm:'application/wasm',data:'application/octet-stream',mp4:'video/mp4'}
-const files=new Set(['index.html','play.html','manifest.webmanifest','icon.svg','icon-180.png','icon-192.png','icon-512.png',
+const files=new Set(['index.html','play.html','manifest.webmanifest','icon.svg','icon-180.png','icon-192.png','icon-512.png','GoogleG.png',
  'island.png','garden.css','landscape.css','landscape.js','lobby.js','session.js','Build/Island.loader.js','StreamingAssets/IceQueen.mp4'])
 const gz=new Set(['Build/Island.data','Build/Island.wasm','Build/Island.framework.js'])
 const tags=new Map()

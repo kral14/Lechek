@@ -13,6 +13,8 @@ function mode(create){
   say('')
 }
 function show(user){
+  el('google').hidden=!!user
+  if(!user)prepareGoogle()
   say('')
   el('resume').hidden=!user
   el('auth').hidden=el('guest').hidden=!!user
@@ -25,6 +27,66 @@ function show(user){
   el('play').textContent='Bağım və dəstəm'
   el('island').textContent=['Yaz bağı','Gilas dərəsi','Bal körpüsü','Zümrüd labirint','Şaxta zirvəsi','Alov qalası'][p.active]+'  ·  Dalğa '+(p.slots[p.active].wave||1)+' / 25'
 }
+let proof,googleReady=false,googleBusy=false,expires=0
+async function prepareGoogle(){
+  if(googleReady||googleBusy)return
+  const start=el('googleStart')
+  if(/^\d+\.\d+\.\d+\.\d+$/.test(location.hostname)&&location.hostname!=='127.0.0.1'){
+    start.onclick=()=>say('Google ilə giriş bu IP ünvanında işləmir. Hələlik oyunçu adı ilə daxil ol və ya qonaq kimi oyna.')
+    return
+  }
+  googleBusy=true
+  start.onclick=()=>say('Google bağlantısı hazırlanır…')
+  try{
+    if(!window.google?.accounts?.id)await new Promise((ok,fail)=>{
+      const s=document.createElement('script')
+      s.src='https://accounts.google.com/gsi/client'
+      s.onload=ok;s.onerror=fail
+      document.head.append(s)
+    })
+    const {nonce,clientId}=await api('google/challenge',{})
+    expires=Date.now()+290000
+    const gis=window.google.accounts.id
+    gis.initialize({client_id:clientId,nonce,auto_select:false,callback:({credential})=>{
+      if(!credential)return
+      proof={nonce,idToken:credential}
+      finishGoogle()
+    }})
+    start.hidden=true
+    gis.renderButton(el('google'),{theme:'outline',size:'large',shape:'pill',text:'continue_with',width:Math.min(360,el('google').clientWidth)})
+    googleReady=true
+    setTimeout(()=>{
+      if(proof)return
+      el('google').replaceChildren(start)
+      start.hidden=false
+      googleReady=false
+      start.onclick=()=>{say('');prepareGoogle()}
+    },290000)
+  }catch{
+    start.hidden=false
+    start.onclick=()=>{say('');prepareGoogle()}
+    say('Google bağlantısı alınmadı. Yenidən cəhd edə bilərsən.')
+  }finally{googleBusy=false}
+}
+async function finishGoogle(name){
+  if(!proof||googleBusy)return
+  if(Date.now()>=expires){location.reload();return}
+  googleBusy=true
+  el('confirmName').disabled=true
+  say('Google hesabı yoxlanılır…')
+  try{
+    const result=await api('google/login',{...proof,name})
+    if(!result.needsName){proof=null;location.replace('/play.html');return}
+    el('auth').hidden=el('google').hidden=el('guest').hidden=true
+    el('googleName').hidden=false
+    el('title').textContent='Google ilə qeydiyyat'
+    say('')
+  }catch(e){
+    say(({409:'Bu ad artıq istifadə olunur.',400:'Oyunçu adını yoxla.',401:'Təsdiq müddəti bitdi. Səhifəni yenilə.',429:'Bir dəqiqə sonra yenidən sına.'})[e]||'Google girişi alınmadı. Yenidən sına.')
+  }finally{googleBusy=false;el('confirmName').disabled=false}
+}
+el('googleName').onsubmit=e=>{e.preventDefault();finishGoogle(el('nickname').value.trim())}
+el('cancelGoogle').onclick=()=>location.reload()
 async function api(path,body){
   const r=await fetch('/api/'+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','X-Lechek':'web'},body:JSON.stringify(body),signal:AbortSignal.timeout(12000)})
   if(!r.ok)throw r.status

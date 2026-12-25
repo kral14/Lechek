@@ -25,6 +25,13 @@
 <input required id="password" minlength="8" maxlength="128" autocomplete="current-password" type="password" placeholder="Ən azı 8 simvol">
 <p id="hint">Hesabınla hər cihazda qaldığın yerdən davam et.</p>
 <button class="primary" id="submit">Daxil ol</button></form>
+<div id="google" hidden><button type="button" id="googleStart"><img src="/GoogleG.png" width="20" height="20" alt="">Google ilə davam et</button></div>
+<form id="googleName" hidden>
+<label for="nickname">Yeni oyunçu adını seç</label>
+<input id="nickname" required minlength="3" maxlength="24" pattern="[A-Za-z0-9_]{3,24}" autocapitalize="none" autocomplete="off" placeholder="3–24 hərf, rəqəm və ya _">
+<button class="primary" id="confirmName">Hesab yarat</button>
+<button type="button" id="cancelGoogle">Geri</button>
+</form>
 <div id="resume" hidden>
 <div class="stats"><span><b id="wins"></b>Qələbə</span><span><b id="kills"></b>Böcək</span><span><b id="medals"></b>Nailiyyət</span></div>
 <p id="island"></p><a class="primary" href="/play.html" id="play">Davam et</a>
