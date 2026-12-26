@@ -65,14 +65,16 @@ assert.throws(()=>enter(1,3),{status:422})
 console.log('PASS campaign, tiers, unique milestone chests, endless and resume')
 
 const bag=initial()
-const act=(id,collect)=>chestAction(bag,{rev:bag.rev,id,collect})
+const act=(id,collect)=>chestAction(bag,{rev:bag.rev,id,collect,format:2})
 assert.throws(()=>act(0,false))
 bag.best[0]=25
+
 assert.throws(()=>act(0,true))
 for(const id of [0,1,2]){
   act(id,false)
   const roll=bag.chestRolls[id]
-  assert.notEqual((roll-1)%14,Math.floor((roll-1)/14))
+  assert.ok(roll>=197&&roll<=224)
+  assert.throws(()=>chestAction(bag,{rev:bag.rev,id,collect:false}),{status:426})
   act(id,false)
   assert.equal(bag.chestRolls[id],roll)
   const rev=bag.rev
@@ -82,7 +84,31 @@ for(const id of [0,1,2]){
   act(id,false)
   assert.equal(bag.chestRolls[id],-roll)
 }
-assert.equal(bag.skinPieces.reduce((a,b)=>a+b),12)
+assert.equal([...bag.skinPieces,...bag.skillPieces].reduce((a,b)=>a+b),12)
+const oldBag=initial()
+oldBag.best[0]=25
+normalizeProfile(oldBag)
+oldBag.chestRolls[1]=43
+chestAction(oldBag,{id:1,collect:true,rev:0})
+assert.equal(oldBag.skinPieces[0],2)
+assert.equal(oldBag.skinPieces[3],2)
 assert.throws(()=>act(3,false))
 assert.throws(()=>act(57,false))
 console.log('PASS persistent chest rolls, locked roads, duplicate collection')
+
+for(let id=0;id<28;id++){
+  const p=initial(),k=id%14
+  normalizeProfile(p)
+  const key=id<14?'skinPieces':'skillPieces'
+  const merge=()=>chestAction(p,{id,merge:true,rev:p.rev})
+  p[key][k]=19
+  assert.throws(merge)
+  p[key][k]=id%2?30:20
+  merge()
+  normalizeProfile(p)
+  assert.equal(p[key][k],id%2?10:0)
+  p[key][k]=20
+  assert.throws(merge)
+  assert.equal(p[key][k],20)
+}
+console.log('PASS 28 fragment recipes, leftovers, ownership and duplicate protection')

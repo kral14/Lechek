@@ -29,7 +29,8 @@ const skinPrices=[0,20,20]
 const skillSets=[[0,1,3],[4,2,5],[6,7,8],[9,10,11],[12,13,14],[15,16,17],null,null,null,[27,28,29]]
 function normalizeSkins(p,legacy){
   p.skinOwned=skillSets.map((cards,t)=>{
-    if(!cards||!owns(p,t))return 0
+    if(!cards)return 0
+    if(!owns(p,t))return legacy?0:(p.skinOwned[t]|0)&6
     if(legacy&&t===9)return 1
     if(!legacy)return ((p.skinOwned[t]|0)&7)|1
     // Migrate the highest unlocked look, including inactive skill progress, only once.
@@ -106,21 +107,44 @@ function dailyState(previous){
   const consecutive=previous?.day===day-1&&(previous.claimed&1)
   return {day,step:consecutive?previous.step%7+1:1,claimed:0,progress:[1,0,0,0]}
 }
-// One persistent roll per run and milestone. The sign records collection.
-// The two base-14 digits identify distinct skins, plus one to reserve zero.
+// Absolute values 1..196 encode legacy pairs, 197..224 a single skin or skill.
 export function chestAction(p,body){
   if(p.rev!==body.rev)throw Object.assign(Error(),{status:409})
   normalizeProfile(p)
   const {id,collect}=body
+  if(body.merge===true){
+    integer(id,27)
+    const k=id%14, flower=k>=12?9:Math.floor(k/2), slot=k%2+1
+    const pieces=id<14?p.skinPieces:p.skillPieces
+    const bit=id<14?slot:skillSets[flower][slot]
+    const field=id<14?p.skinOwned: p
+    const key=id<14?flower:bit<4?'tulipOwned':'skillOwned'
+    check(pieces[k]>=20 && !hasCard(field[key],bit))
+    pieces[k]-=20
+    field[key]|=1<<bit
+    p.rev++
+    return p
+  }
   integer(id,56)
   check(typeof collect==='boolean' && p.best[Math.floor(id/3)]>=chestWaves[id%3])
   const roll=p.chestRolls[id]
+  // Older clients interpret every roll as two base-14 skin indices.
+  if(body.format!==2 && Math.abs(roll)>=197)throw Object.assign(Error(),{status:426})
   if(!collect && !roll){
-    const a=randomInt(14), b=(a+randomInt(1,14))%14
-    p.chestRolls[id]=1+a+14*b
+    if(body.format===2)p.chestRolls[id]=197+randomInt(28)
+    else{
+      const a=randomInt(14)
+      p.chestRolls[id]=1+a+14*((a+randomInt(1,14))%14)
+    }
   }else if(collect && roll>=0){
-    check(roll>0)
-    for(const skin of [(roll-1)%14,Math.floor((roll-1)/14)])p.skinPieces[skin]+=1+id%3
+    check(roll>0 && roll<=224)
+    if(roll>=197){
+      const piece=roll-197
+      const inventory=piece<14?p.skinPieces:p.skillPieces
+      inventory[piece%14]+=2*(1+id%3)
+    }else{
+      for(const skin of [(roll-1)%14,Math.floor((roll-1)/14)])p.skinPieces[skin]+=1+id%3
+    }
     p.chestRolls[id]=-roll
   }
   p.rev++
@@ -149,6 +173,7 @@ export function normalizeProfile(p){
   p.best=resizeInt(p.best,Math.min(19,Math.max(6,p.slots?.length||0)))
   p.chestRolls=Array.from({length:57},(_,i)=>p.chestRolls?.[i]|0)
   p.skinPieces=resizeInt(p.skinPieces,14)
+  p.skillPieces=resizeInt(p.skillPieces,14)
   if(!Array.isArray(p.roadChests)){
     p.roadChests=chestWaves.map(w=>p.best.filter(best=>best>=w).length)
     p.roadChests[2]=Math.max(p.chests,p.roadChests[2])
@@ -588,7 +613,7 @@ export function buyFlower(profile,body,rules=defaults){
   profile.diamonds-=price
   profile.flowerOwned|=1<<body.type
   profile.flowerLevels[body.type]=3
-  if(skillSets[body.type])profile.skinOwned[body.type]=1
+  if(skillSets[body.type])profile.skinOwned[body.type]|=1
   normalizeDeck(profile)
   profile.rev++
   return profile
