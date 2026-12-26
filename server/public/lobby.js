@@ -25,7 +25,7 @@ function show(user){
   el('kills').textContent=p.kills
   el('medals').textContent=p.medals.toString(2).replace(/0/g,'').length+'/10'
   el('play').textContent='Bağım və dəstəm'
-  el('island').textContent=['Yaz bağı','Gilas dərəsi','Bal körpüsü','Zümrüd labirint','Şaxta zirvəsi','Alov qalası'][p.active]+'  ·  Dalğa '+(p.slots[p.active].wave||1)+' / 25'
+  el('island').textContent=(p.active===18?'Sonsuz':['İlan yolu','İkili yol','Çarpaz yol','Spiral','Dəyişən yol','Üç giriş'][p.active%6]+' · '+['Normal','Elit','Zor'][Math.floor(p.active/6)])+' · Dalğa '+(p.slots[p.active].wave||1)+(p.active===18?'':' / 25')
 }
 let proof,googleReady=false,googleBusy=false,expires=0
 async function prepareGoogle(){
