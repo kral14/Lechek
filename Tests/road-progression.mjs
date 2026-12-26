@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
-import {initial,advance,changeEnergy} from '../server/game.mjs'
+import {initial,advance,changeEnergy,normalizeProfile} from '../server/game.mjs'
 import {defaults} from '../server/balance.mjs'
+const legacy=initial()
+legacy.best[0]=25
+legacy.chests=1
+normalizeProfile(legacy)
+normalizeProfile(legacy)
+assert.deepEqual(legacy.roadChests,[1,1,1])
+assert.equal(legacy.chests,3)
 const p=initial()
 function enter(map,difficulty=0,op='enter'){
  changeEnergy(p,{op,map,difficulty,rev:p.rev})
@@ -17,9 +24,14 @@ enter(0)
 save(5)
 assert.equal(p.diamonds,0)
 assert.equal(p.chests,0)
+save(10,14)
+save(10,14)
+assert.deepEqual(p.roadChests,[1,0,0])
+save(20,14)
+assert.deepEqual(p.roadChests,[1,1,0])
 save(25,14)
 save(25,14)
-assert.equal(p.chests,1)
+assert.equal(p.chests,3)
 assert.equal(p.diamonds,0)
 assert.throws(()=>enter(1),{status:422})
 enter(3)
@@ -30,7 +42,8 @@ for(const tier of [1,2,0]){
  const before=p.diamonds, old=p.bugKills[0]
  save(25)
  const extra=Math.floor(p.bugKills[0]/1000)-Math.floor(old/1000)
- assert.equal(p.diamonds-before-extra,5*(tier+1))
+ assert.equal(p.diamonds-before-extra,0)
+ assert.equal(p.chests,tier===1?6:9)
 }
 for(const map of [3,4,1,2,5]){
  p.stamina=5
@@ -44,9 +57,9 @@ enter(0,3)
 assert.equal(p.stamina,energy)
 save(26)
 save(50)
-assert.equal(p.chests,chests+2)
+assert.equal(p.chests,chests+3)
 assert.equal(p.wins,wins)
 assert.equal(p.best[18],50)
 assert.equal(p.best[12],25)
 assert.throws(()=>enter(1,3),{status:422})
-console.log('PASS campaign, tiers, perfect rewards, chests, endless and resume')
+console.log('PASS campaign, tiers, unique milestone chests, endless and resume')

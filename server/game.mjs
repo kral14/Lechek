@@ -126,6 +126,11 @@ export function normalizeProfile(p){
   if(!Number.isInteger(p.tulipStage)||p.tulipStage<1||p.tulipStage>3)p.tulipStage=1
   for(const key of ['redDiamonds','greenRubies','chests'])if(!Number.isSafeInteger(p[key])||p[key]<0)p[key]=0
   p.best=resizeInt(p.best,Math.min(19,Math.max(6,p.slots?.length||0)))
+  if(!Array.isArray(p.roadChests)){
+    p.roadChests=chestWaves.map(w=>p.best.filter(best=>best>=w).length)
+    p.roadChests[2]=Math.max(p.chests,p.roadChests[2])
+    p.chests=p.roadChests.reduce((a,b)=>a+b,0)
+  }
   if(!Array.isArray(p.slots))p.slots=[{},{},{},{},{},{}]
   while(p.slots.length<6)p.slots.push({})
   p.flowerOwned=((p.flowerOwned|0)&((1<<flowers.tiers.length)-1))|7
@@ -338,6 +343,7 @@ function validate(s,costs,previous){
     for(const v of s.flowerPlanted)integer(v,endless?limit:1000)
   }
 }
+const chestWaves=[10,20,25]
 const won=s=>s.difficulty!==3&&s.wave===25&&!s.playing&&s.lives>0
 const cleared=s=>Math.max(0,(s?.wave||0)-(s?.playing||s?.lives===0?1:0))
 const unfinished=s=>s?.version===1&&s.lives>0&&!won(s)
@@ -380,7 +386,7 @@ export function advance(profile,body,rules=defaults,costs=rules.cost,counts=rule
   let old=profile.slots[run]
   validate(s,costs,body.reset===true?null:old)
   // Older clients keep their previous reward schedule until the first energy entry.
-  let waveBonus=0
+  const milestones=chestWaves.map(w=>profile.best[run]<w&&cleared(s)>=w)
   if(profile.battleRuns){
     check(!body.reset)
     if(!profile.battleRuns[run]&&!old.wave&&!old.planted){
@@ -406,8 +412,7 @@ export function advance(profile,body,rules=defaults,costs=rules.cost,counts=rule
         }
         check(delta===s[count]-old[count])
       }
-      waveBonus=Math.floor(cleared(s)/25)-Math.floor(cleared(old)/25)
-      if(waveBonus)check(profile.battleRuns[run]&&s.kills+15-s.lives>=cleared(s))
+      if(milestones.some(Boolean))check(profile.battleRuns[run]&&s.kills+15-s.lives>=cleared(s))
     }
   }
   if(body.reset===true)old={}
@@ -438,7 +443,7 @@ export function advance(profile,body,rules=defaults,costs=rules.cost,counts=rule
   const oldKills=profile.kills,oldWins=profile.wins
   profile.kills+=s.kills-(old.kills||0)
   profile.flowers+=s.planted-(old.planted||0)
-  profile.chests+=waveBonus
+  milestones.forEach((hit,i)=>{if(hit){profile.roadChests[i]++;profile.chests++}})
   let earned=0
   if(Array.isArray(s.bugKills)){
     for(let b=0;b<5;b++){
@@ -458,7 +463,7 @@ export function advance(profile,body,rules=defaults,costs=rules.cost,counts=rule
       profile.flowerPlanted[f]=nxt
     }
   }
-  if(won(s)&&!won(old)){profile.wins++;if(s.lives===15)earned+=rules.blue[2]*(1+(s.difficulty??0))}
+  if(won(s)&&!won(old))profile.wins++
   earnPetals(profile,oldKills,oldWins,rules)
   if(earned>0)profile.diamonds+=earned
   if(profile.battleRuns?.[run]&&old.version===1){
@@ -469,7 +474,7 @@ export function advance(profile,body,rules=defaults,costs=rules.cost,counts=rule
   }
   profile.best[run]=Math.max(profile.best[run],cleared(s))
   const unlocked=[profile.flowers>=1,profile.kills>=25,s.plants.some(p=>p.level===3),s.blooms>0,
-    profile.best.some(v=>v>=5),profile.kills>=100,profile.wins>0,won(s)&&s.lives===15,
+    profile.best.some(v=>v>=5),profile.kills>=100,profile.wins>0,profile.roadChests.every(n=>n>0),
     profile.best.slice(0,6).every(v=>v===25),profile.kills>=500]
   unlocked.forEach((yes,i)=>{if(yes)profile.medals|=1<<i})
   profile.active=run
