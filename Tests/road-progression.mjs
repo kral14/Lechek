@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {initial,advance,changeEnergy,normalizeProfile} from '../server/game.mjs'
+import {chestAction,initial,advance,changeEnergy,normalizeProfile} from '../server/game.mjs'
 import {defaults} from '../server/balance.mjs'
 const legacy=initial()
 legacy.best[0]=25
@@ -63,3 +63,26 @@ assert.equal(p.best[18],50)
 assert.equal(p.best[12],25)
 assert.throws(()=>enter(1,3),{status:422})
 console.log('PASS campaign, tiers, unique milestone chests, endless and resume')
+
+const bag=initial()
+const act=(id,collect)=>chestAction(bag,{rev:bag.rev,id,collect})
+assert.throws(()=>act(0,false))
+bag.best[0]=25
+assert.throws(()=>act(0,true))
+for(const id of [0,1,2]){
+  act(id,false)
+  const roll=bag.chestRolls[id]
+  assert.notEqual((roll-1)%14,Math.floor((roll-1)/14))
+  act(id,false)
+  assert.equal(bag.chestRolls[id],roll)
+  const rev=bag.rev
+  act(id,true)
+  assert.throws(()=>chestAction(bag,{rev,id,collect:true}))
+  act(id,true)
+  act(id,false)
+  assert.equal(bag.chestRolls[id],-roll)
+}
+assert.equal(bag.skinPieces.reduce((a,b)=>a+b),12)
+assert.throws(()=>act(3,false))
+assert.throws(()=>act(57,false))
+console.log('PASS persistent chest rolls, locked roads, duplicate collection')

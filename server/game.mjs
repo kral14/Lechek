@@ -1,3 +1,4 @@
+import {randomInt} from 'node:crypto'
 import {flowers,tulips,defaults} from './balance.mjs'
 const owns=(p,t)=>Number.isInteger(t)&&t>=0&&t<flowers.tiers.length&&(p.flowerOwned&(1<<t))!==0
 function normalizeDeck(p){
@@ -105,6 +106,26 @@ function dailyState(previous){
   const consecutive=previous?.day===day-1&&(previous.claimed&1)
   return {day,step:consecutive?previous.step%7+1:1,claimed:0,progress:[1,0,0,0]}
 }
+// One persistent roll per run and milestone. The sign records collection.
+// The two base-14 digits identify distinct skins, plus one to reserve zero.
+export function chestAction(p,body){
+  if(p.rev!==body.rev)throw Object.assign(Error(),{status:409})
+  normalizeProfile(p)
+  const {id,collect}=body
+  integer(id,56)
+  check(typeof collect==='boolean' && p.best[Math.floor(id/3)]>=chestWaves[id%3])
+  const roll=p.chestRolls[id]
+  if(!collect && !roll){
+    const a=randomInt(14), b=(a+randomInt(1,14))%14
+    p.chestRolls[id]=1+a+14*b
+  }else if(collect && roll>=0){
+    check(roll>0)
+    for(const skin of [(roll-1)%14,Math.floor((roll-1)/14)])p.skinPieces[skin]+=1+id%3
+    p.chestRolls[id]=-roll
+  }
+  p.rev++
+  return p
+}
 export function claimDaily(p,body){
   if(p.rev!==body.rev)throw Object.assign(Error(),{status:409})
   normalizeProfile(p)
@@ -126,6 +147,8 @@ export function normalizeProfile(p){
   if(!Number.isInteger(p.tulipStage)||p.tulipStage<1||p.tulipStage>3)p.tulipStage=1
   for(const key of ['redDiamonds','greenRubies','chests'])if(!Number.isSafeInteger(p[key])||p[key]<0)p[key]=0
   p.best=resizeInt(p.best,Math.min(19,Math.max(6,p.slots?.length||0)))
+  p.chestRolls=Array.from({length:57},(_,i)=>p.chestRolls?.[i]|0)
+  p.skinPieces=resizeInt(p.skinPieces,14)
   if(!Array.isArray(p.roadChests)){
     p.roadChests=chestWaves.map(w=>p.best.filter(best=>best>=w).length)
     p.roadChests[2]=Math.max(p.chests,p.roadChests[2])
